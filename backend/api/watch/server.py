@@ -23,6 +23,15 @@ from api.enums import (
     SystemdStatus,
     WatchState,
 )
+from api.history.types import (
+    GpuReading,
+    HistoryStore,
+    HistoryUnavailable,
+    Record,
+    SeriesRef,
+    StateChange,
+    UsageReading,
+)
 from api.schemas.watch import (
     GpuRead,
     RemovedInstanceRead,
@@ -58,6 +67,7 @@ from api.watch.frameworks import (
     InstanceSpec,
     framework_for,
     instance_key,
+    split_instance_key,
 )
 from api.watch.gpus import COMPUTE_APPS_COMMAND, GPU_COMMAND, Gpu, gpu_users, parse_compute_apps, parse_gpus
 from api.watch.shell import CantReachPort, CommandResult, PortClosed, ServerShell, Shell
@@ -115,6 +125,8 @@ _STOPS = {ConnectionFailure.AUTH_FAILED: WatchState.SIGN_IN_FAILED,
 @dataclass(frozen=True)
 class WatchConfig:
     server_id: int
+    # The server's name in the history store.
+    server_uid: str
     # Outermost jump host first. Every hop has a recorded host key.
     hops: list[Hop]
     sudo_password: str | None = field(repr=False)
@@ -148,12 +160,23 @@ def usage_read(point: UsagePoint) -> UsagePointRead:
 
 class ServerWatch:
     def __init__(self, config: WatchConfig, settings: Settings, limiter: asyncio.Semaphore,
-                 histories: dict[str, UsageHistory], recorder: SnapshotRecorder | None = None) -> None:
+                 histories: dict[str, UsageHistory], recorder: SnapshotRecorder | None = None,
+                 history: HistoryStore | None = None) -> None:
         """`histories` (instance_key -> history) belongs to the caller, so it outlives this
         watch when the server's settings change and a new one takes over. `recorder` writes launch
-        snapshots; without one, none are taken."""
+        snapshots; without one, none are taken. `history` gets usage and GPU readings and state
+        changes; without one, nothing is kept beyond `histories`."""
         self.config = config
         self._recorder = recorder
+        self._history = history
+        # State changes are written only once the last run's states are read back (resume).
+        self._resumed = False
+        self._resume_failing = False
+        # The server's and each instance's (instance_key ->) state as last stored.
+        self._stored_server: str | None = None
+        self._stored: dict[str, str] = {}
+        # Sources read at least once: a stored instance of another source isn't known to be gone.
+        self._sources_read: set[InstanceSource] = set()
         # Image ID -> its own settings; None once they couldn't be read IMAGE_TRIES times, so they aren't asked again.
         self._image_defaults: dict[str, ImageDefaults | None] = {}
         self._image_failures: dict[str, int] = {}
@@ -244,6 +267,7 @@ class ServerWatch:
             self._since = utcnow()
         self._state = state
         self._message = message
+        self._record_server_state()
 
     async def _connect(self, stack: AsyncExitStack) -> ServerShell | None:
         if self.config.kind is ServerKind.THIS_MACHINE:
@@ -293,6 +317,7 @@ class ServerWatch:
         await self._probe_all(shell, [instance for instance in self._instances.values()
                                       if instance.container.status == "running"])
         await self._read_gpus(shell, retry=overdue)
+        self._record_states()
         self._read_at = utcnow()
 
     # Looking for instances
@@ -300,6 +325,7 @@ class ServerWatch:
     async def _discover(self, shell: ServerShell) -> None:
         self._discovery_due = False
         self._last_discovery = utcnow()
+        await self._resume()
         self._found = {}
         # Source -> what it holds now, for each source read this time.
         read: dict[InstanceSource, list[Container]] = {}
@@ -310,6 +336,7 @@ class ServerWatch:
                 read[source] = [unit for unit in units if unit.source is source]
         if not read:
             return  # nothing could be read: keep what's known
+        self._sources_read |= read.keys()
         containers = [container for found in read.values() for container in found]
         found = set()
         for container in containers:
@@ -702,7 +729,8 @@ class ServerWatch:
                 metrics = await get(instance.framework.metrics_path, {})
                 if metrics.status == 200:
                     history = self._histories.setdefault(self._key(instance), UsageHistory(self._history_length))
-                    history.add(instance.framework.read_metrics(metrics.body), utcnow())
+                    point = history.add(instance.framework.read_metrics(metrics.body), utcnow())
+                    self._write(UsageReading(self._series(self._key(instance)), point))
                 else:
                     problem = f"GET {instance.framework.metrics_path} answered {metrics.status}"
             except (PortClosed, CantReachPort, TimeoutError) as exc:
@@ -740,6 +768,10 @@ class ServerWatch:
         result = await shell.run(GPU_COMMAND)
         if result.exit_status == 0:
             self._gpus, self._gpu_message = parse_gpus(result.stdout), None
+            at = utcnow()
+            for gpu in self._gpus:
+                self._write(GpuReading(self.config.server_uid, at, gpu.index, gpu.utilization, gpu.memory_used,
+                                       gpu.memory_total, gpu.temperature))
             return
         self._gpus = None
         if result.exit_status == 127:
@@ -749,6 +781,72 @@ class ServerWatch:
             self._gpu_message = f"nvidia-smi failed: {reason}" if reason else NO_GPUS
         if "gpus" in self._hints:
             self._gpu_message = self._hints["gpus"]
+
+    # Keeping history
+
+    def _write(self, record: Record) -> None:
+        if self._history is not None:
+            self._history.write(record)
+
+    def _series(self, key: str) -> SeriesRef:
+        source, name = split_instance_key(key)
+        return SeriesRef(self.config.server_uid, source, name)
+
+    async def _resume(self) -> None:
+        """Read back the states the last run stored, once. Until that works, state changes aren't
+        written: tried again at each discovery."""
+        if self._history is None or self._resumed:
+            return
+        try:
+            point = await self._history.resume(self.config.server_uid)
+        except Exception as exc:
+            if not self._resume_failing:
+                if isinstance(exc, HistoryUnavailable):
+                    logger.warning("Server %s: the history store can't answer, so state changes aren't kept "
+                                   "yet; trying again at the next discovery", self.config.server_id)
+                else:
+                    logger.exception("Server %s: couldn't read its last states from the history store; "
+                                     "trying again at the next discovery", self.config.server_id)
+            self._resume_failing = True
+            return
+        self._resumed, self._resume_failing = True, False
+        self._stored_server, self._stored = point.server_state, dict(point.instance_states)
+        self._record_server_state()
+
+    def _record_server_state(self) -> None:
+        """Write the server's state when it differs from the stored one.
+
+        - Checking isn't a state of the server: nothing is written to or from it.
+        - With nothing stored yet, the first state is only remembered.
+        """
+        if self._history is None or not self._resumed or self._state is WatchState.CHECKING:
+            return
+        state = str(self._state)
+        if state == self._stored_server:
+            return
+        if self._stored_server is not None:
+            self._write(StateChange(self.config.server_uid, None, utcnow(), self._stored_server, state, self._message))
+        self._stored_server = state
+
+    def _record_states(self) -> None:
+        """Write each instance whose state differs from the stored one.
+
+        - Not stored: first seen (from_state None).
+        - Stored but gone from a source that was read: removed (to_state None).
+        """
+        if self._history is None or not self._resumed:
+            return
+        now = utcnow()
+        for key, instance in self._instances.items():
+            state = str(instance.state)
+            if state != self._stored.get(key):
+                self._write(StateChange(self.config.server_uid, self._series(key), now, self._stored.get(key), state,
+                                        instance.message))
+                self._stored[key] = state
+        for key in [key for key in self._stored if key not in self._instances]:
+            if split_instance_key(key)[0] in self._sources_read:
+                self._write(StateChange(self.config.server_uid, self._series(key), now, self._stored.pop(key), None,
+                                        None))
 
     # Reading back
 

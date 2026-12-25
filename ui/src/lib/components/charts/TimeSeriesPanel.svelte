@@ -4,7 +4,7 @@
   let active: string | null = null;
 </script>
 
-<script lang="ts">
+<script lang="ts" generics="P extends { at: string }">
   import EllipsisIcon from "@lucide/svelte/icons/ellipsis";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Minimize2Icon from "@lucide/svelte/icons/minimize-2";
@@ -14,8 +14,17 @@
   import { innerHeight } from "svelte/reactivity/window";
   import uPlot from "uplot";
   import "uplot/dist/uPlot.min.css";
-  import type { ThresholdRead, UsagePointRead } from "$lib/api/client";
-  import { niceMax, seriesStats, textWidth, timeLabel, toColumns, type SeriesColor, type SeriesSpec } from "$lib/chart";
+  import type { ThresholdRead } from "$lib/api/client";
+  import {
+    niceMax,
+    seriesStats,
+    textWidth,
+    timeLabel,
+    toColumns,
+    type Marker,
+    type SeriesColor,
+    type SeriesSpec,
+  } from "$lib/chart";
   import { alpha, cssColor, seriesColor } from "$lib/charts/colors";
   import type { Dashboard } from "$lib/charts/dashboard.svelte";
   import TimeSeriesPanel from "$lib/components/charts/TimeSeriesPanel.svelte";
@@ -32,6 +41,7 @@
   //   only to those who may change them, adds "Set thresholds" to the menu.
   // - Full screen, the panel is the dialog's whole content: no frame of its own, and its close button
   //   sits in the header's icon row where ⤢ is in the grid.
+  // - `markers` are dashed vertical lines over the series; the tooltip names those under the pointer.
   let {
     title,
     unit,
@@ -39,6 +49,7 @@
     tick,
     points,
     series,
+    markers = [],
     max,
     threshold = null,
     dashboard,
@@ -51,8 +62,9 @@
     unit: string;
     format: (value: number) => string;
     tick?: (value: number) => string;
-    points: UsagePointRead[];
-    series: SeriesSpec[];
+    points: P[];
+    series: SeriesSpec<P>[];
+    markers?: Marker[];
     max?: number;
     threshold?: ThresholdRead | null;
     dashboard: Dashboard;
@@ -72,9 +84,13 @@
   let expanded = $state(false);
   let viewing = $state(false);
   let hidden = $state<string[]>([]);
-  let tip = $state<{ left: number; flip: boolean; time: string; rows: { label: string; color: SeriesColor; value: string }[] } | null>(
-    null,
-  );
+  let tip = $state<{
+    left: number;
+    flip: boolean;
+    time: string;
+    marks: string[];
+    rows: { label: string; color: SeriesColor; value: string }[];
+  } | null>(null);
 
   const chartHeight = $derived(expanded && !phone.current ? 260 : height);
   const columns = $derived(toColumns(points, series, dashboard.window.from, dashboard.window.to));
@@ -127,6 +143,7 @@
 
   $effect(() => {
     void threshold;
+    void markers;
     chart?.redraw(false, false);
   });
 
@@ -201,6 +218,7 @@
         ],
         setCursor: [(self) => showTip(self)],
         drawClear: [(self) => drawThresholds(self)],
+        draw: [(self) => drawMarkers(self)],
       },
     };
   }
@@ -242,6 +260,31 @@
       ctx.stroke();
     }
     ctx.restore();
+  }
+
+  // A dashed vertical line at each marker inside the plot, over the series.
+  function drawMarkers(self: uPlot) {
+    if (markers.length === 0) return;
+    const { left, top, width, height: plotHeight } = self.bbox;
+    const ctx = self.ctx;
+    ctx.save();
+    ctx.strokeStyle = cssColor("--muted-foreground");
+    ctx.lineWidth = uPlot.pxRatio;
+    ctx.setLineDash([3 * uPlot.pxRatio, 3 * uPlot.pxRatio]);
+    for (const marker of markers) {
+      const x = Math.round(self.valToPos(marker.at / 1000, "x", true)) + 0.5;
+      if (x < left || x > left + width) continue;
+      ctx.beginPath();
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, top + plotHeight);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // The markers within a few pixels of the pointer, `left` pixels into the plot.
+  function marksNear(made: uPlot, left: number): string[] {
+    return markers.filter((marker) => Math.abs(made.valToPos(marker.at / 1000, "x") - left) <= 6).map((marker) => marker.label);
   }
 
   // The y-axis is as wide as its longest label, since labels carry units ("1.2k tok/s").
@@ -287,7 +330,9 @@
   function showTip(made: uPlot) {
     const idx = made.cursor.idx;
     const left = made.cursor.left ?? -1;
-    if (active !== id || idx === null || idx === undefined || left < 0) {
+    const reading = idx !== null && idx !== undefined;
+    const marks = left < 0 ? [] : marksNear(made, left);
+    if (active !== id || left < 0 || (!reading && marks.length === 0)) {
       tip = null;
       return;
     }
@@ -295,10 +340,13 @@
     tip = {
       left: offset + left,
       flip: left > made.over.clientWidth * 0.6,
-      time: timeLabel(made.data[0][idx], 1),
-      rows: series.flatMap((each, i) =>
-        hidden.includes(each.key) ? [] : [{ label: each.label, color: each.color, value: show(made.data[i + 1][idx]) }],
-      ),
+      time: timeLabel(reading ? made.data[0][idx] : made.posToVal(left, "x"), 1),
+      marks,
+      rows: reading
+        ? series.flatMap((each, i) =>
+            hidden.includes(each.key) ? [] : [{ label: each.label, color: each.color, value: show(made.data[i + 1][idx]) }],
+          )
+        : [],
     };
   }
 
@@ -370,6 +418,9 @@
         aria-hidden="true"
       >
         <div class="text-muted-foreground">{tip.time}</div>
+        {#each tip.marks as mark, index (index)}
+          <div class="font-medium">{mark}</div>
+        {/each}
         {#each tip.rows as row (row.label)}
           <div class="flex justify-between gap-3">
             <span class="inline-flex items-center gap-1.5">
@@ -432,6 +483,7 @@
           {tick}
           {points}
           {series}
+          {markers}
           {max}
           {threshold}
           {dashboard}

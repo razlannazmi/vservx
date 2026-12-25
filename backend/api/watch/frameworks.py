@@ -116,6 +116,12 @@ def instance_key(source: InstanceSource, name: str) -> str:
     return name if source is InstanceSource.DOCKER else f"{source}:{name}"
 
 
+def split_instance_key(key: str) -> tuple[InstanceSource, str]:
+    """The source and name an instance_key was made from."""
+    source, colon, name = key.partition(":")
+    return (InstanceSource(source), name) if colon else (InstanceSource.DOCKER, key)
+
+
 # GET a path on the instance with these headers.
 Get = Callable[[str, Mapping[str, str]], Awaitable[HttpResponse]]
 

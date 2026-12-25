@@ -160,7 +160,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Upgrade Database */
+        /**
+         * Upgrade Database
+         * @description Upgrade SQLite if it's behind, then the history store if it's behind.
+         */
         post: operations["upgrade_database_api_database_upgrade_post"];
         delete?: never;
         options?: never;
@@ -639,8 +642,55 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Instance History */
+        /**
+         * Get Instance History
+         * @description An instance's usage over the span. From memory, marked degraded, while the store can't answer.
+         */
         get: operations["get_instance_history_api_workspaces__workspace_id__servers__server_id__instances__name__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/gpus/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Gpu History
+         * @description Each GPU's readings over the span. From memory, marked degraded, while the store can't answer.
+         */
+        get: operations["get_gpu_history_api_workspaces__workspace_id__servers__server_id__gpus_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description State changes over the span, oldest first.
+         *
+         *     - Without `name`: the server's and all its instances'.
+         *     - With `name` (and `source`): that instance's only.
+         *     - Needs a history store (409 without one).
+         */
+        get: operations["list_events_api_workspaces__workspace_id__servers__server_id__events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -801,6 +851,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/history/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History Status
+         * @description Whether history is kept, and for how long. The queue and errors are for admins only.
+         */
+        get: operations["history_status_api_history_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -931,6 +1001,7 @@ export interface components {
             pending: string[];
             last_upgrade: components["schemas"]["LastUpgradeRead"] | null;
             latest_backup: components["schemas"]["BackupRead"] | null;
+            history?: components["schemas"]["HistoryDatabaseRead"] | null;
         };
         /**
          * DatabaseState
@@ -955,6 +1026,33 @@ export interface components {
          * @enum {string}
          */
         DockerStatus: "unknown" | "plain" | "sudo" | "needs_sudo_password" | "sudo_password_rejected" | "sudo_needs_tty" | "unavailable";
+        /** GpuHistoryRead */
+        GpuHistoryRead: {
+            /** Interval Seconds */
+            interval_seconds: number;
+            /** Resolution Seconds */
+            resolution_seconds: number;
+            /** Degraded */
+            degraded: boolean;
+            /** Gpus */
+            gpus: components["schemas"]["GpuSeriesRead"][];
+        };
+        /** GpuPointRead */
+        GpuPointRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Utilization Percent */
+            utilization_percent: number | null;
+            /** Memory Used Mib */
+            memory_used_mib: number | null;
+            /** Memory Total Mib */
+            memory_total_mib: number | null;
+            /** Temperature C */
+            temperature_c: number | null;
+        };
         /** GpuRead */
         GpuRead: {
             /** Index */
@@ -971,6 +1069,13 @@ export interface components {
             temperature_c: number | null;
             /** Instances */
             instances: string[];
+        };
+        /** GpuSeriesRead */
+        GpuSeriesRead: {
+            /** Index */
+            index: number;
+            /** Points */
+            points: components["schemas"]["GpuPointRead"][];
         };
         /** GpuTotalsRead */
         GpuTotalsRead: {
@@ -995,6 +1100,39 @@ export interface components {
             database: components["schemas"]["DatabaseState"];
             /** Signup Open */
             signup_open: boolean;
+        };
+        /**
+         * HistoryDatabaseRead
+         * @description The history store's schema, beside SQLite's in the database page.
+         */
+        HistoryDatabaseRead: {
+            state: components["schemas"]["DatabaseState"];
+            /** Current Revision */
+            current_revision: string | null;
+            /** Head Revision */
+            head_revision: string;
+            /** Pending */
+            pending: string[];
+        };
+        /** HistoryStatusRead */
+        HistoryStatusRead: {
+            /** Persistent */
+            persistent: boolean;
+            state: components["schemas"]["StoreState"];
+            /** Retention Days */
+            retention_days: {
+                [key: string]: number;
+            };
+            /** Queued */
+            queued?: number | null;
+            /** Dropped */
+            dropped?: {
+                [key: string]: number;
+            } | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Write At */
+            last_write_at?: string | null;
         };
         /** HopResult */
         HopResult: {
@@ -1040,6 +1178,10 @@ export interface components {
             interval_seconds: number;
             /** History Minutes */
             history_minutes: number;
+            /** Resolution Seconds */
+            resolution_seconds: number;
+            /** Degraded */
+            degraded: boolean;
             /** Points */
             points: components["schemas"]["UsagePointRead"][];
         };
@@ -1527,6 +1669,35 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /**
+         * StateChangeRead
+         * @description A server's state change (source and name None) or an instance's.
+         *
+         *     - from_state None: first seen.
+         *     - to_state None: removed.
+         */
+        StateChangeRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            source: components["schemas"]["InstanceSource"] | null;
+            /** Name */
+            name: string | null;
+            /** From State */
+            from_state: string | null;
+            /** To State */
+            to_state: string | null;
+            /** Message */
+            message: string | null;
+        };
+        /**
+         * StoreState
+         * @description Whether the history store can keep and serve history right now.
+         * @enum {string}
+         */
+        StoreState: "off" | "ok" | "unreachable" | "upgrade_required" | "newer_than_app";
         /**
          * SystemdStatus
          * @description Whether vservx can read systemd services on a server.
@@ -3169,6 +3340,9 @@ export interface operations {
         parameters: {
             query?: {
                 source?: components["schemas"]["InstanceSource"];
+                from?: string | null;
+                to?: string | null;
+                max_points?: number | null;
             };
             header?: never;
             path: {
@@ -3187,6 +3361,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceHistoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_gpu_history_api_workspaces__workspace_id__servers__server_id__gpus_history_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                max_points?: number | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuHistoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_api_workspaces__workspace_id__servers__server_id__events_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+                name?: string | null;
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateChangeRead"][];
                 };
             };
             /** @description Validation Error */
@@ -3516,6 +3763,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_status_api_history_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryStatusRead"];
                 };
             };
         };

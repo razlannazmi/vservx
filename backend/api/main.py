@@ -21,6 +21,7 @@ from api.db.crypto import init_crypto
 from api.db.engine import create_engine, create_sessionmaker
 from api.enums import DatabaseState
 from api.history import open_store
+from api.history.types import HistoryRequired, HistoryUnavailable
 from api.routers import router as api_router
 from api.service.database import DatabaseGate, DatabaseNotReady
 from api.service.users import AccountBlocked, seed_admin
@@ -73,7 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Started before anything can write to it; returns at once even when the store is unreachable.
     app.state.history = open_store(settings)
     await app.state.history.start()
-    app.state.watcher = Watcher(app.state.sessionmaker, settings)
+    app.state.watcher = Watcher(app.state.sessionmaker, settings, app.state.history)
 
     async def on_database_ready() -> None:
         # Startup work that uses the database. Held back while an upgrade waits.
@@ -111,6 +112,17 @@ async def _database_not_ready_handler(request: Request, exc: Exception) -> JSONR
     return JSONResponse(status_code=503, content=content)
 
 
+async def _history_required_handler(request: Request, exc: Exception) -> JSONResponse:
+    # "code" lets the UI say a history database is needed, rather than show an error.
+    return JSONResponse(status_code=409, content={"detail": "This needs a history database",
+                                                  "code": "history_store_required"})
+
+
+async def _history_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": "History database unreachable",
+                                                  "code": "history_store_unavailable"})
+
+
 async def _account_blocked_handler(request: Request, exc: Exception) -> JSONResponse:
     # "code" lets the sign-in page tell waiting-for-approval apart from disabled.
     assert isinstance(exc, AccountBlocked)
@@ -138,6 +150,8 @@ def create_app() -> FastAPI:
     )
     app.add_exception_handler(AccountBlocked, _account_blocked_handler)
     app.add_exception_handler(DatabaseNotReady, _database_not_ready_handler)
+    app.add_exception_handler(HistoryRequired, _history_required_handler)
+    app.add_exception_handler(HistoryUnavailable, _history_unavailable_handler)
     app.add_exception_handler(IntegrityError, _integrity_error_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
 

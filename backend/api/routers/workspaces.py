@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import CurrentUserDep, WorkspaceAccess, WorkspaceAccessDep, require_owner
 from api.db.deps import SessionDep
 from api.enums import WorkspaceRole
-from api.models import WorkspaceMember
+from api.history.deps import HistoryDep
+from api.models import Server, WorkspaceMember
 from api.routers.watch import WatcherDep
 from api.schemas import (
     MemberAdd,
@@ -100,9 +102,12 @@ async def update_workspace(data: WorkspaceUpdate, access: WorkspaceAccessDep, se
 
 
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_owner_only)
-async def delete_my_workspace(access: WorkspaceAccessDep, session: SessionDep) -> None:
+async def delete_my_workspace(access: WorkspaceAccessDep, session: SessionDep, history: HistoryDep) -> None:
     """Delete the workspace with its servers, saved keys and everything attached to them."""
+    uids = list(await session.scalars(select(Server.uid).where(Server.workspace_id == access.workspace.id)))
     await delete_workspace(session, access.workspace)
+    for uid in uids:
+        history.forget_server(uid)
 
 
 @router.post("/{workspace_id}/owner", response_model=WorkspaceRead, dependencies=_owner_only)

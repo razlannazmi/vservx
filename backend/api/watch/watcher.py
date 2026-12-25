@@ -11,14 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.config import Settings
 from api.enums import AuthType, DockerStatus, InstanceSource, ServerKind, UserRole, WatchState, WorkspaceRole
+from api.history.types import HistoryStore
 from api.models import SavedKey, Server, User, WorkspaceMember
-from api.schemas.watch import InstanceHistoryRead, ServerWatchRead, UsagePointRead, WatchSummaryRead
+from api.schemas.watch import ServerWatchRead, WatchSummaryRead
 from api.service.connections import build_hops
 from api.service.servers import MAX_JUMP_HOSTS
 from api.snapshots.recorder import SnapshotRecorder
 from api.watch import local
-from api.watch.frameworks import instance_key
-from api.watch.server import ServerWatch, WatchConfig, usage_read
+from api.watch.server import ServerWatch, WatchConfig
 from api.watch.usage import UsageHistory
 
 logger = logging.getLogger(__name__)
@@ -65,9 +65,11 @@ def _signature(server: Server, chain: list[Server], keys: dict[int, SavedKey]) -
 
 
 class Watcher:
-    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], settings: Settings) -> None:
+    def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], settings: Settings,
+                 history: HistoryStore) -> None:
         self._sessionmaker = sessionmaker
         self._settings = settings
+        self._history = history
         # One for every server's watch: each write is its own session.
         self._recorder = SnapshotRecorder(sessionmaker)
         self._limiter = asyncio.Semaphore(settings.watch_concurrency)
@@ -154,7 +156,7 @@ class Watcher:
             if not retested:
                 return
         if this_machine:
-            config = WatchConfig(server.id, [], server.sudo_password, ServerKind.THIS_MACHINE)
+            config = WatchConfig(server.id, server.uid, [], server.sudo_password, ServerKind.THIS_MACHINE)
         else:
             try:
                 hops = [hop for _, hop in await build_hops(session, server)]
@@ -162,11 +164,11 @@ class Watcher:
                 self._set_idle(server.id, WatchState.NOT_TESTED)
                 return
             sudo_password = server.sudo_password or (server.password if server.auth_type is AuthType.PASSWORD else None)
-            config = WatchConfig(server.id, hops, sudo_password)
+            config = WatchConfig(server.id, server.uid, hops, sudo_password)
         # A replaced watch's history carries on into the new one.
         self._cancel(server.id)
         watch = ServerWatch(config, self._settings, self._limiter,
-                            self._histories.setdefault(server.id, {}), self._recorder)
+                            self._histories.setdefault(server.id, {}), self._recorder, self._history)
         task = asyncio.create_task(watch.run(), name=f"watch-server-{server.id}")
         server_id = server.id
         task.add_done_callback(lambda done: _log_unexpected_end(server_id, done))
@@ -206,20 +208,12 @@ class Watcher:
             history_minutes=self._settings.history_minutes,
         )
 
-    def history(self, server_id: int, source: InstanceSource, name: str) -> InstanceHistoryRead | None:
-        """None for an instance the server doesn't have; an instance not yet read, or removed in
-        the last 7 days, has no points."""
+    def knows_instance(self, server_id: int, source: InstanceSource, name: str) -> bool:
+        """Whether the server has the instance now, or had it in the last 7 days."""
         view = self.view(server_id)
-        if (source, name) in {(row.source, row.name) for row in view.removed}:
-            return self._history_read(name, [])
-        if (source, name) not in {(instance.source, instance.name) for instance in view.instances}:
-            return None
-        history = self._histories.get(server_id, {}).get(instance_key(source, name))
-        return self._history_read(name, [usage_read(point) for point in history.points] if history else [])
-
-    def _history_read(self, name: str, points: list[UsagePointRead]) -> InstanceHistoryRead:
-        return InstanceHistoryRead(name=name, interval_seconds=self._settings.usage_interval_seconds,
-                                   history_minutes=self._settings.history_minutes, points=points)
+        rows = [*((row.source, row.name) for row in view.removed),
+                *((instance.source, instance.name) for instance in view.instances)]
+        return (source, name) in rows
 
     async def refresh(self, server_id: int) -> ServerWatchRead:
         entry = self._entries.get(server_id)

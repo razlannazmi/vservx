@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     usage_interval_seconds: float = 5.0
     discovery_interval_seconds: float = 60.0
     history_minutes: int = 30
+    # Points one chart read returns when it doesn't ask for a number, and the most it may ask for.
+    history_points: PositiveInt = 720
+    history_max_points: PositiveInt = 2000
     # Most servers doing SSH work at the same moment.
     watch_concurrency: int = 8
     # The history store: a PostgreSQL database that keeps usage and GPU history, state changes,

@@ -165,4 +165,8 @@ class InstanceHistoryRead(BaseModel):
     interval_seconds: float
     # How far back the history goes when full, from the history_minutes setting.
     history_minutes: float
+    # Seconds each point covers: the usage interval, or wider for a long range.
+    resolution_seconds: float
+    # Served from memory because the history store couldn't answer.
+    degraded: bool
     points: list[UsagePointRead]

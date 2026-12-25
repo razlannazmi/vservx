@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
-from api.enums import DatabaseState, StoreState
+from api.enums import DatabaseState, InstanceSource, StoreState
 
 
 class HistoryStatusRead(BaseModel):
@@ -27,3 +27,40 @@ class HistoryDatabaseRead(BaseModel):
     head_revision: str
     # What the pending store upgrade changes, one line per migration, oldest first.
     pending: list[str]
+
+
+class GpuPointRead(BaseModel):
+    at: datetime
+    utilization_percent: float | None
+    memory_used_mib: float | None
+    memory_total_mib: float | None
+    temperature_c: float | None
+
+
+class GpuSeriesRead(BaseModel):
+    index: int
+    points: list[GpuPointRead]
+
+
+class GpuHistoryRead(BaseModel):
+    interval_seconds: float
+    # Seconds each point covers: the usage interval, or wider for a long range.
+    resolution_seconds: float
+    # Served from memory because the history store couldn't answer.
+    degraded: bool
+    gpus: list[GpuSeriesRead]
+
+
+class StateChangeRead(BaseModel):
+    """A server's state change (source and name None) or an instance's.
+
+    - from_state None: first seen.
+    - to_state None: removed.
+    """
+
+    at: datetime
+    source: InstanceSource | None
+    name: str | None
+    from_state: str | None
+    to_state: str | None
+    message: str | None

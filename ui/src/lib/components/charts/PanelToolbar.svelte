@@ -14,8 +14,14 @@
 
   let group: HTMLDivElement;
 
-  // Whole hours read as hours; anything else, such as a 90-minute history window, stays in minutes.
-  const label = (minutes: number) => (minutes >= 60 && minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`);
+  // Whole days from two days up read as days, whole hours as hours; anything else, such as a
+  // 90-minute history window, stays in minutes.
+  const label = (minutes: number) =>
+    minutes >= 2880 && minutes % 1440 === 0
+      ? `${minutes / 1440}d`
+      : minutes >= 60 && minutes % 60 === 0
+        ? `${minutes / 60}h`
+        : `${minutes}m`;
 
   async function step(event: KeyboardEvent, index: number) {
     const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -34,8 +40,9 @@
   }
 </script>
 
-<div class="flex items-center gap-1.5">
-  <div bind:this={group} role="radiogroup" aria-label="Range" class="inline-flex overflow-hidden rounded-md border text-xs">
+<!-- With a history store there are ten or more ranges: a narrow screen scrolls them sideways. -->
+<div class="flex min-w-0 items-center gap-1.5">
+  <div bind:this={group} role="radiogroup" aria-label="Range" class="inline-flex min-w-0 overflow-x-auto rounded-md border text-xs">
     {#each dashboard.options as minutes, index (minutes)}
       {@const checked = dashboard.range === minutes}
       <button

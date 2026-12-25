@@ -58,6 +58,8 @@ test("rangeOptions", () => {
   expect(rangeOptions(60)).toEqual([5, 15, 30, 60]);
   expect(rangeOptions(45)).toEqual([5, 15, 30, 45]);
   expect(rangeOptions(2)).toEqual([2]);
+  // A history store's 90 days of 1-minute data.
+  expect(rangeOptions(129600)).toEqual([5, 15, 30, 60, 180, 360, 720, 1440, 10080, 43200, 129600]);
 });
 
 test("toColumns keeps the window and its gaps", () => {

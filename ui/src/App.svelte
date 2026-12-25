@@ -7,6 +7,7 @@
   import { phone } from "$lib/layout.svelte";
   import { navigate, router } from "$lib/router.svelte";
   import { duration, easeOut } from "$lib/motion";
+  import { history } from "$lib/history.svelte";
   import { guardRoute, loadSession, session } from "$lib/session.svelte";
   import { loadWorkspaces, workspaceBySlug, workspaces } from "$lib/workspaces.svelte";
   import DatabaseNotice from "./pages/DatabaseNotice.svelte";
@@ -34,9 +35,12 @@
     guardRoute();
   });
 
-  // Each account loads its own workspaces.
+  // Each account loads its own workspaces, and whether history is kept and for how long.
   $effect(() => {
-    if (session.user && session.database === "current") void loadWorkspaces();
+    if (session.user && session.database === "current") {
+      void loadWorkspaces();
+      void history.load();
+    }
   });
 
   const route = $derived(router.route);

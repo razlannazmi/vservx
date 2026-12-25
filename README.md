@@ -67,7 +67,10 @@ Every 5 seconds vservx reads each ready instance's `/health` and Prometheus `/me
 - **Latency:** time to first token, averaged over the last minute
 - **GPU:** utilization, memory and temperature from `nvidia-smi`, and which containers use each GPU
 
-30 minutes of history is kept in memory for the charts; it starts again empty when vservx restarts.
+The charts, an instance's panels and the server's GPU history, work two ways:
+
+- **Without a history store:** the last 30 minutes (`VSERVX_HISTORY_MINUTES`) are kept in memory, and start again empty when vservx restarts.
+- **With a history store:** the range picker reaches back as far as the store keeps one-minute averages (90 days by default), and an instance's state changes show as dashed markers on its panels. Ranges past the in-memory window are read from the store, at a coarser step the longer they are. While the store can't answer, the charts show the in-memory window with a notice. Setting one up: [History store](#history-store).
 
 ### Snapshots
 vservx remembers how each vLLM container or systemd service was launched, so one that's gone can be started again and a redeploy can be traced. Open them with **Snapshots** in the server's header, or the history icon on an Instances row.
@@ -269,6 +272,8 @@ Settings come from `VSERVX_*` environment variables or a `.env` file in the dire
 | `VSERVX_USAGE_INTERVAL_SECONDS` | `5` | How often health, usage and GPUs are read |
 | `VSERVX_DISCOVERY_INTERVAL_SECONDS` | `60` | How often vLLM containers are looked for |
 | `VSERVX_HISTORY_MINUTES` | `30` | Usage history kept in memory for the charts |
+| `VSERVX_HISTORY_POINTS` | `720` | Points a chart read returns when it doesn't ask for a number |
+| `VSERVX_HISTORY_MAX_POINTS` | `2000` | Most points a chart read may ask for |
 | `VSERVX_WATCH_CONCURRENCY` | `8` | Most servers doing SSH work at the same moment |
 
 Local data lives in `~/.config/vservx/` (override with `VSERVX_DATA_DIR`). This directory is the one thing to back up, and the one volume to mount when running in Docker:

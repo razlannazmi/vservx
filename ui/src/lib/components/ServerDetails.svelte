@@ -9,6 +9,7 @@
   import PanelToolbar from "$lib/components/charts/PanelToolbar.svelte";
   import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
   import ConnectionDetails from "$lib/components/ConnectionDetails.svelte";
+  import GpuHistory from "$lib/components/GpuHistory.svelte";
   import GpuStrip from "$lib/components/GpuStrip.svelte";
   import InstanceDetails from "$lib/components/InstanceDetails.svelte";
   import InstanceTable from "$lib/components/InstanceTable.svelte";
@@ -278,7 +279,8 @@
       in:fade={{ duration: duration(150), easing: easeOut }}
     >
       <!-- GPUs first: a few tiles that say how full the server is, above a list that can grow long.
-           On a phone they come last, so whether the containers are up is the first thing seen. -->
+           On a phone they come last, so whether the containers are up is the first thing seen.
+           Their history follows the tiles, fresh for each server. -->
       {#snippet gpus()}
         {#if current.gpus?.length || current.gpu_message}
           <CollapsibleSection id="gpus" title={gpuTitle}>
@@ -288,6 +290,17 @@
               <p class="text-sm text-muted-foreground">{current.gpu_message}</p>
             {/if}
           </CollapsibleSection>
+        {/if}
+        {#if current.gpus?.length}
+          {#key server.id}
+            <GpuHistory
+              {workspaceId}
+              serverId={server.id}
+              gpus={current.gpus}
+              readAt={current.read_at}
+              historyMinutes={current.history_minutes}
+            />
+          {/key}
         {/if}
       {/snippet}
       {#if !phone.current}{@render gpus()}{/if}

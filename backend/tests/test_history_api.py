@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from api.config import Settings, get_settings
-from tests.helpers import USER_PASSWORD, login_headers
+from api.enums import WorkspaceRole
+from tests.helpers import SERVER_BODY, USER_PASSWORD, login_headers
 
 
 def _closed_port() -> int:
@@ -62,3 +63,36 @@ def test_database_reports_the_store(
         assert time.monotonic() < deadline, "the store never became ready"
         time.sleep(0.05)
     assert api.get("/api/database").json()["history"]["state"] == "current"
+
+
+def _history_paths(base: str, server_id: int) -> list[str]:
+    server = f"{base}/servers/{server_id}"
+    return [f"{server}/instances/vllm-llama/history", f"{server}/gpus/history", f"{server}/events"]
+
+
+def test_history_reads_follow_workspace_access(
+    client: TestClient, api: TestClient, w: str, member_headers: Callable[[WorkspaceRole], dict[str, str]]
+) -> None:
+    mine = api.post(f"{w}/servers", json=SERVER_BODY).json()["id"]
+    other = f"/api/workspaces/{api.post('/api/workspaces', json={'name': 'Other'}).json()['id']}"
+    theirs = api.post(f"{other}/servers", json=SERVER_BODY).json()["id"]
+    viewer = member_headers(WorkspaceRole.VIEWER)
+    # Their own server's GPUs read fine; events need a store.
+    _, gpus, events = _history_paths(w, mine)
+    assert client.get(gpus, headers=viewer).status_code == 200
+    assert client.get(events, headers=viewer).status_code == 409
+    # Another workspace's server, through its own path or theirs, is as good as missing.
+    for path in _history_paths(other, theirs) + _history_paths(w, theirs):
+        assert client.get(path, headers=viewer).status_code == 404, path
+
+
+def test_events_need_a_store(api: TestClient, w: str) -> None:
+    server_id = api.post(f"{w}/servers", json=SERVER_BODY).json()["id"]
+    response = api.get(f"{w}/servers/{server_id}/events")
+    assert response.status_code == 409
+    assert response.json()["code"] == "history_store_required"
+
+
+def test_max_points_is_bounded(api: TestClient, w: str) -> None:
+    server_id = api.post(f"{w}/servers", json=SERVER_BODY).json()["id"]
+    assert api.get(f"{w}/servers/{server_id}/gpus/history", params={"max_points": 2001}).status_code == 422

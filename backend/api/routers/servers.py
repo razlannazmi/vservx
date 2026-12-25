@@ -8,6 +8,7 @@ from api.auth import CurrentUserDep, WorkspaceAccess, WorkspaceAccessDep, requir
 from api.config import get_settings
 from api.db.deps import SessionDep
 from api.enums import ServerKind, UserRole
+from api.history.deps import HistoryDep
 from api.models import Server, User
 from api.schemas import ServerCreate, ServerRead, ServerUpdate
 from api.schemas.connection import ConnectionTestResult, HostKeyAccept
@@ -179,10 +180,13 @@ async def update_server(
 
 
 @router.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_operator_only)
-async def delete_server(server_id: int, access: WorkspaceAccessDep, session: SessionDep) -> None:
+async def delete_server(server_id: int, access: WorkspaceAccessDep, session: SessionDep,
+                        history: HistoryDep) -> None:
     server = await get_server_or_404(session, access, server_id)
     if behind := await count_servers_behind(session, server_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=f"Server is the jump host for {behind} server(s)")
+    uid = server.uid
     await session.delete(server)
     await session.commit()
+    history.forget_server(uid)
