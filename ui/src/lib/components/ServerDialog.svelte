@@ -14,6 +14,7 @@
     type ServerUpdate,
     type ThisMachineRead,
   } from "$lib/api/client";
+  import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
   import ConnectionResult from "$lib/components/ConnectionResult.svelte";
   import KeyDialog from "$lib/components/KeyDialog.svelte";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
@@ -70,6 +71,9 @@
   let removeSudoPassword = $state(false);
   let jump = $state(DIRECT);
   let jumpOnly = $state(false);
+  // Store vLLM's per-request lines. Turning it on asks first: they can include prompts.
+  let keepRequests = $state(false);
+  let confirmingRequests = $state(false);
   let result = $state<ConnectionTestResult | null>(null);
   let saving = $state(false);
   let testing = $state(false);
@@ -130,7 +134,13 @@
     removeSudoPassword = false;
     jump = server?.jump_server_id != null ? String(server.jump_server_id) : DIRECT;
     jumpOnly = server?.jump_only ?? false;
+    keepRequests = server?.keep_request_logs ?? false;
     result = null;
+  }
+
+  function switchRequests(checked: boolean) {
+    if (checked) confirmingRequests = true;
+    else keepRequests = false;
   }
 
   // "Add a new key…" opens the key dialog and keeps the current choice until a key is saved.
@@ -147,7 +157,7 @@
   function settings(): ServerCreate {
     // This machine has no host, port, user, sign-in or jump host: send only kind and name. The API fills the
     // schema defaults (port, jump_only), so the cast only skips them in the type.
-    if (local) return { name: name.trim(), kind } as ServerCreate;
+    if (local) return { name: name.trim(), kind, keep_request_logs: keepRequests } as ServerCreate;
     return {
       kind,
       name: name.trim(),
@@ -159,11 +169,12 @@
       password: usesKey ? null : password,
       jump_server_id: jump === DIRECT ? null : Number(jump),
       jump_only: jumpOnly,
+      keep_request_logs: keepRequests,
     };
   }
 
   function changes(): ServerUpdate {
-    if (renameOnly) return { name: name.trim() };
+    if (renameOnly) return { name: name.trim(), keep_request_logs: keepRequests };
     const { password: typed, ...rest } = settings();
     // An empty sudo password field keeps the saved one; the tick removes it.
     const sudo: ServerUpdate = removeSudoPassword
@@ -172,7 +183,7 @@
         ? { sudo_password: sudoPassword }
         : {};
     // Switching to a key clears the stored password; an empty password field keeps it.
-    if (local) return { name: rest.name, kind, ...sudo };
+    if (local) return { name: rest.name, kind, keep_request_logs: keepRequests, ...sudo };
     if (usesKey) return { ...rest, ...sudo, password: null };
     return typed ? { ...rest, ...sudo, password: typed } : { ...rest, ...sudo };
   }
@@ -395,6 +406,16 @@
         </div>
       {/if}
 
+      <div class="flex items-center justify-between gap-4">
+        <Label for="server-keep-requests" class="flex-col items-start gap-1">
+          Keep request lines
+          <span class="text-xs font-normal text-muted-foreground">
+            Store vLLM's per-request log lines. Turning it off deletes the ones stored.
+          </span>
+        </Label>
+        <Switch id="server-keep-requests" bind:checked={() => keepRequests, switchRequests} />
+      </div>
+
       {#if result}
         <ConnectionResult {result} />
       {/if}
@@ -418,6 +439,16 @@
 </Dialog.Root>
 
 <KeyDialog bind:open={addingKey} {workspaceId} onSaved={keyAdded} />
+
+<ConfirmDialog
+  bind:open={confirmingRequests}
+  title="Keep request lines?"
+  message="Request lines can include the prompts your users send. Everyone in this workspace will be able to read them."
+  confirmLabel="Keep them"
+  onConfirm={async () => {
+    keepRequests = true;
+  }}
+/>
 
 {#if server}
   <AlertDialog.Root bind:open={confirmingDelete}>

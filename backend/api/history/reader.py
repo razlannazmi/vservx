@@ -9,7 +9,7 @@
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
 from sqlalchemy import text
@@ -22,11 +22,15 @@ from api.history.maintainer import ORIGIN
 from api.history.resolution import Resolution, pick_resolution
 from api.history.schema import GPU_METRICS, USAGE_METRICS
 from api.history.types import (
+    LOG_LEVELS,
     GpuHistory,
     GpuPoint,
     GpuSeries,
     HistoryUnavailable,
     LogCursor,
+    LogLine,
+    LogPage,
+    LogQuery,
     ResumePoint,
     Retention,
     SeriesRef,
@@ -160,6 +164,30 @@ class Reader:
         return [StateChange(server_uid, _series(server_uid, row.source, row.name), row.at, row.from_state,
                             row.to_state, row.message) for row in rows]
 
+    async def logs(self, series: SeriesRef, query: LogQuery) -> LogPage:
+        """Newest first. `before` is the `next_before` of the page before: "<at iso>|<seq>"."""
+        where = [f"series_id = ({_SERIES_ID})", "at >= :start", "at <= :end"]
+        params: dict[str, Any] = {**_series_params(series), "start": query.span.start, "end": query.span.end,
+                                  "limit": query.limit + 1}
+        if query.level in LOG_LEVELS:
+            where.append("coalesce(level, 'INFO') = ANY(:levels)")
+            params["levels"] = list(LOG_LEVELS[LOG_LEVELS.index(query.level):])
+        if query.text:
+            where.append("text ILIKE :text ESCAPE '\\'")
+            params["text"] = f"%{_escape_like(query.text)}%"
+        if query.before:
+            at, _, seq = query.before.rpartition("|")
+            where.append("(at, seq) < (:before_at, :before_seq)")
+            params["before_at"] = datetime.fromisoformat(at)
+            params["before_seq"] = int(seq)
+        rows = await self._rows(
+            "SELECT at, seq, stream, level, request, text FROM model_logs "
+            f"WHERE {' AND '.join(where)} ORDER BY at DESC, seq DESC LIMIT :limit", params)
+        lines = [LogLine(row.at, row.stream, row.level, row.request, row.text, row.seq)
+                 for row in rows[:query.limit]]
+        more = len(rows) > query.limit
+        return LogPage(lines, f"{lines[-1].at.isoformat()}|{lines[-1].seq}" if more else None)
+
     async def resume(self, server_uid: str) -> ResumePoint:
         params = {"uid": server_uid}
         server = await self._rows(
@@ -192,6 +220,10 @@ class Reader:
 
 def _series_params(series: SeriesRef) -> dict[str, str]:
     return {"uid": series.server_uid, "source": str(series.source), "name": series.name}
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _span_params(span: Span, resolution: Resolution) -> dict[str, Any]:

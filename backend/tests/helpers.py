@@ -1,6 +1,7 @@
 """Shared test constants, helpers and fakes. Fixtures live in conftest.py."""
 
 import asyncio
+import inspect
 import json
 import shlex
 import threading
@@ -75,7 +76,8 @@ def create_saved_key(
 # loop of each asyncio.run() or TestClient request that connects to it.
 
 # (command, stdin) -> (stdout, stderr, exit status)
-Commands = Callable[[str, str], tuple[str, str, int]]
+# An answer, or one that arrives later (a slow command), as (stdout, stderr, exit status).
+Commands = Callable[[str, str], tuple[str, str, int] | Awaitable[tuple[str, str, int]]]
 
 
 class BackgroundLoop:
@@ -159,7 +161,8 @@ class FakeSSHD:
         command = process.command or ""
         # Only these commands are given anything on stdin; waiting for EOF on others would hang.
         stdin = await process.stdin.read() if command.startswith("sudo -S") or "-H @-" in command else ""
-        stdout, stderr, status = self.commands(command, stdin)
+        answer = self.commands(command, stdin)
+        stdout, stderr, status = await answer if inspect.isawaitable(answer) else answer
         process.stdout.write(stdout)
         process.stderr.write(stderr)
         process.exit(status)
@@ -393,6 +396,11 @@ def watched_server(api: TestClient, w: str, host: FakeSSHD) -> int:
     return server_id
 
 
+async def _later(seconds: float, answer: tuple[str, str, int]) -> tuple[str, str, int]:
+    await asyncio.sleep(seconds)
+    return answer
+
+
 class DockerHost:
     """Answers like a GPU server where docker needs sudo with a password: one vLLM container on
     the host network (its port is `vllm`'s, so port forwards reach it), plus nginx. Tests change
@@ -410,6 +418,11 @@ class DockerHost:
         # `docker inspect --type image` fails this many more times; and how often it was asked.
         self.image_failures = 0
         self.image_inspects = 0
+        # What `docker logs` prints (whole lines, timestamps first), whatever its --since; how often it was
+        # asked, and how many seconds it takes to answer.
+        self.logs: list[str] = []
+        self.log_reads = 0
+        self.logs_delay = 0.0
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -428,7 +441,7 @@ class DockerHost:
         """The container stopped with this exit code, without being restarted."""
         self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
 
-    def __call__(self, command: str, stdin: str) -> tuple[str, str, int]:
+    def __call__(self, command: str, stdin: str) -> tuple[str, str, int] | Awaitable[tuple[str, str, int]]:
         if command == "hostname":
             return "gpu-7\n", "", 0
         if command.startswith("docker "):
@@ -451,6 +464,10 @@ class DockerHost:
                 return image_line() + "\n", "", 0
             if args.startswith("inspect "):
                 return self.inspect, "", 0
+            if args.startswith("logs "):
+                self.log_reads += 1
+                printed = "".join(line + "\n" for line in self.logs), "", 0
+                return _later(self.logs_delay, printed) if self.logs_delay else printed
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127

@@ -54,6 +54,19 @@ class Settings(BaseSettings):
     audit_days: int = 365
     # How often each running instance's output is read into the store.
     log_interval_seconds: float = 15.0
+    # Model logs:
+    # - longer lines are cut to this many bytes
+    # - the most lines kept from one read, newest kept
+    # - lines read the first time an instance's output is read
+    # - lines in a live tail, read without a store, and how often one instance's tail may be read
+    # - lines in one page of stored output: by default, and at most
+    log_line_bytes: PositiveInt = 8192
+    log_lines_per_read: PositiveInt = 5000
+    log_first_read_lines: PositiveInt = 2000
+    log_tail_lines: PositiveInt = 500
+    log_tail_seconds: PositiveFloat = 5.0
+    log_page_lines: PositiveInt = 200
+    log_page_max_lines: PositiveInt = 1000
     # How the history store reads, writes and looks after itself.
     # Reads:
     # - each read's time limit, covering getting a connection and running the query

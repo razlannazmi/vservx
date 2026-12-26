@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from api.config import Settings
 from api.enums import AuthType, DockerStatus, InstanceSource, ServerKind, UserRole, WatchState, WorkspaceRole
-from api.history.types import HistoryStore
+from api.history.types import HistoryStore, LogLine
 from api.models import SavedKey, Server, User, WorkspaceMember
 from api.schemas.watch import ServerWatchRead, WatchSummaryRead
 from api.service.connections import build_hops
 from api.service.servers import MAX_JUMP_HOSTS
 from api.snapshots.recorder import SnapshotRecorder
 from api.watch import local
+from api.watch.frameworks import instance_key
 from api.watch.server import ServerWatch, WatchConfig
 from api.watch.usage import UsageHistory
 
@@ -53,10 +54,12 @@ def _log_unexpected_end(server_id: int, task: asyncio.Task[None]) -> None:
 
 
 def _signature(server: Server, chain: list[Server], keys: dict[int, SavedKey]) -> str:
-    """Changes when anything about reaching the server changes. Hashed, so no secret is kept around."""
+    """Changes when anything about reaching the server, or what's kept of its logs, changes. Hashed, so
+    no secret is kept around."""
     if server.kind is ServerKind.THIS_MACHINE:
-        return hashlib.sha256(json.dumps(["this_machine", server.sudo_password]).encode()).hexdigest()
-    parts: list[object] = [server.sudo_password]
+        return hashlib.sha256(json.dumps(["this_machine", server.sudo_password,
+                                          server.keep_request_logs]).encode()).hexdigest()
+    parts: list[object] = [server.sudo_password, server.keep_request_logs]
     for hop in chain:
         key = keys.get(hop.ssh_key_id) if hop.ssh_key_id is not None else None
         parts.append([hop.id, hop.host, hop.port, hop.username, hop.auth_type, hop.password, hop.ssh_key_id,
@@ -156,7 +159,8 @@ class Watcher:
             if not retested:
                 return
         if this_machine:
-            config = WatchConfig(server.id, server.uid, [], server.sudo_password, ServerKind.THIS_MACHINE)
+            config = WatchConfig(server.id, server.uid, [], server.sudo_password, ServerKind.THIS_MACHINE,
+                                 server.keep_request_logs)
         else:
             try:
                 hops = [hop for _, hop in await build_hops(session, server)]
@@ -164,9 +168,15 @@ class Watcher:
                 self._set_idle(server.id, WatchState.NOT_TESTED)
                 return
             sudo_password = server.sudo_password or (server.password if server.auth_type is AuthType.PASSWORD else None)
-            config = WatchConfig(server.id, server.uid, hops, sudo_password)
+            config = WatchConfig(server.id, server.uid, hops, sudo_password,
+                                 keep_request_logs=server.keep_request_logs)
         # A replaced watch's history carries on into the new one.
         self._cancel(server.id)
+        if entry is not None and entry.watch is not None and entry.watch.config.keep_request_logs \
+                and not config.keep_request_logs:
+            # The switch went off. The old watch may have stored request lines after the switch's own
+            # forget; cancelled, it can't store any more, so forget them again.
+            self._history.forget_request_lines(server.uid)
         watch = ServerWatch(config, self._settings, self._limiter,
                             self._histories.setdefault(server.id, {}), self._recorder, self._history)
         task = asyncio.create_task(watch.run(), name=f"watch-server-{server.id}")
@@ -214,6 +224,13 @@ class Watcher:
         rows = [*((row.source, row.name) for row in view.removed),
                 *((instance.source, instance.name) for instance in view.instances)]
         return (source, name) in rows
+
+    async def tail_logs(self, server_id: int, source: InstanceSource, name: str, lines: int) -> list[LogLine]:
+        """An instance's newest output, read now and not stored; [] while the server isn't watched."""
+        entry = self._entries.get(server_id)
+        if entry is None or entry.watch is None:
+            return []
+        return await entry.watch.tail(instance_key(source, name), lines)
 
     async def refresh(self, server_id: int) -> ServerWatchRead:
         entry = self._entries.get(server_id)

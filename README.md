@@ -27,7 +27,7 @@ vservx watches every saved server that has passed a connection test, all the tim
 - **`nvidia-smi`** for the GPU panel. Optional.
 - **SSH TCP forwarding** (`AllowTcpForwarding`, on by default) **or `curl`** on the server, to reach vLLM's port from the server's own side. vLLM's port never needs to be exposed.
 
-**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line, and only `docker ps` and `docker inspect` ever run through sudo. The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
+**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line, and only `docker ps`, `docker inspect` and `docker logs` ever run through sudo. The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
 
 ```
 <user> ALL=(root) NOPASSWD: /usr/bin/docker
@@ -71,6 +71,16 @@ The charts, an instance's panels and the server's GPU history, work two ways:
 
 - **Without a history store:** the last 30 minutes (`VSERVX_HISTORY_MINUTES`) are kept in memory, and start again empty when vservx restarts.
 - **With a history store:** the range picker reaches back as far as the store keeps one-minute averages (90 days by default), and an instance's state changes show as dashed markers on its panels. Ranges past the in-memory window are read from the store, at a coarser step the longer they are. While the store can't answer, the charts show the in-memory window with a notice. Setting one up: [History store](#history-store).
+
+### Logs
+An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `journalctl` for a systemd service.
+
+- **With a history store:** every running instance's new output is read every 15 seconds (`VSERVX_LOG_INTERVAL_SECONDS`), and once more as soon as it stops or stops being ready, so a crash's last lines are kept. The tab follows the dashboard's range, filters by level and text on the server, and loads older lines a page at a time. Lines are kept for 7 days (`VSERVX_MODEL_LOG_DAYS`).
+- **Without one:** the tab reads the newest 500 lines when it opens or refreshes, and nothing is kept.
+- **Masking.** Secrets are masked before a line is stored or shown: the instance's API key wherever it appears, `--api-key` and other secret flags, `api_key=` and `hf_token=` in vLLM's printed arguments, `Bearer` tokens, `hf_…` tokens and secret-looking `NAME=value` env values. Colour codes are removed, and lines longer than 8 KB are cut.
+- **Request lines.** vLLM's per-request lines (such as `Received request …`) can include prompts, so they're dropped unless the server's **Keep request lines** switch is on. Operators and owners can switch it. Switching it off deletes the request lines already stored for that server.
+- **System services' output.** Reading a system service's journal needs the signed-in user to be in the `systemd-journal` group (or `adm` on some distributions), without sudo. A user service's journal is usually readable by its own user. The server's watch says when the group is missing. For [Run in Docker](#run-in-docker), mount the host's journal and add the group's number.
+- **Docker log drivers.** Docker can read a container's output only with a log driver that keeps it locally (`json-file`, `local` or `journald`). The instance says so when its driver doesn't.
 
 ### Snapshots
 vservx remembers how each vLLM container or systemd service was launched, so one that's gone can be started again and a redeploy can be traced. Open them with **Snapshots** in the server's header, or the history icon on an Instances row.
@@ -224,6 +234,7 @@ Each part of `compose.yaml` is optional. Without one, vservx still runs and says
 | `docker-proxy` service, with `DOCKER_HOST: tcp://127.0.0.1:2375` | The host's Docker containers |
 | `/run/dbus/system_bus_socket`, and `/run/systemd/system` (read-only) | `systemctl` inside the container, for the host's systemd services |
 | `/etc/systemd/system` and `/usr/lib/systemd/system` (read-only) | Unit files, for service snapshots. On a distribution without a merged `/usr`, mount `/lib/systemd/system` instead. |
+| `/var/log/journal`, `/run/log/journal` and `/etc/machine-id` (read-only), and `group_add` with the host's `systemd-journal` group number | systemd services' output, for the [Logs](#logs) tab. Find the number with `getent group systemd-journal` on the host. Delete a journal directory the host doesn't have. |
 | `pid: host` and `cgroup: host` | GPU processes and the container or service that owns each GPU, matched to the host's |
 | `deploy.resources.reservations.devices` (`nvidia`) | `nvidia-smi`, for the GPU panel. Delete this block on a host without the NVIDIA container toolkit, or `docker compose up` fails. |
 | `network_mode: host` | `127.0.0.1:<port>` and container addresses are the host's |
@@ -302,6 +313,13 @@ If the database can't be reached, vservx keeps running: records wait in memory (
 | `VSERVX_EVENT_DAYS` | `365` | Days of state changes |
 | `VSERVX_AUDIT_DAYS` | `365` | Days of the audit |
 | `VSERVX_LOG_INTERVAL_SECONDS` | `15` | How often each running instance's output is read |
+| `VSERVX_LOG_FIRST_READ_LINES` | `2000` | Lines read the first time an instance's output is read |
+| `VSERVX_LOG_LINES_PER_READ` | `5000` | Most lines kept from one read, newest kept, behind a "lines skipped" line |
+| `VSERVX_LOG_LINE_BYTES` | `8192` | Longer lines are cut to this many bytes |
+| `VSERVX_LOG_PAGE_LINES` | `200` | Lines in one page of stored output, when a read doesn't ask for a number |
+| `VSERVX_LOG_PAGE_MAX_LINES` | `1000` | Most lines one page may ask for |
+| `VSERVX_LOG_TAIL_LINES` | `500` | Without a store: lines the Logs tab reads, and the most it may ask for |
+| `VSERVX_LOG_TAIL_SECONDS` | `5` | Without a store: one read of an instance's output serves every ask for this long |
 
 How the store reads, writes and looks after itself. The defaults suit most installs:
 

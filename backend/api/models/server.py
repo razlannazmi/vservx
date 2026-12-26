@@ -33,8 +33,8 @@ class Server(Base):
     username: Mapped[str | None] = mapped_column(String(255))
     auth_type: Mapped[AuthType | None] = mapped_column(str_enum(AuthType))
     password: Mapped[str | None] = mapped_column(EncryptedString)
-    # Used only to run `docker ps` / `docker inspect` through sudo. Without it, a password
-    # server's sign-in password is used.
+    # Used only to run `docker ps`, `docker inspect` and `docker logs` through sudo. Without it,
+    # a password server's sign-in password is used.
     sudo_password: Mapped[str | None] = mapped_column(EncryptedString)
     # The saved key used for key auth; a key in use can't be deleted.
     ssh_key_id: Mapped[int | None] = mapped_column(ForeignKey("ssh_keys.id", ondelete="RESTRICT"), index=True)

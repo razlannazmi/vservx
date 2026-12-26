@@ -15,7 +15,18 @@ from api.history.maintainer import Maintainer
 from api.history.migrate import create_store, inspect_store, store_engine
 from api.history.postgres import PostgresStore
 from api.history.schema import PARTITIONED, metadata, usage_1m
-from api.history.types import Retention, SeriesRef, Span, StateChange, StoreTuning, UsageReading
+from api.history.types import (
+    LogCursor,
+    LogLine,
+    LogLines,
+    LogQuery,
+    Retention,
+    SeriesRef,
+    Span,
+    StateChange,
+    StoreTuning,
+    UsageReading,
+)
 from api.watch.frameworks import instance_key
 from api.watch.usage import UsagePoint
 
@@ -206,3 +217,45 @@ def test_resume_returns_last_states(history_url: str) -> None:
         instance_key(InstanceSource.DOCKER, "vllm-a"): "crashed",
         instance_key(InstanceSource.SYSTEMD, "vllm-b.service"): "ready",
     }
+
+
+def test_log_cursor_survives_restart(history_url: str) -> None:
+    t1 = datetime.now(UTC) - timedelta(minutes=1)
+    line = LogLine(t1, "stdout", "INFO", False, "ready")
+
+    async def run() -> object:
+        store = await _started(history_url)
+        try:
+            await store._flush([LogLines(SERIES, (line, line), LogCursor(t1, 2))])
+        finally:
+            await store.stop()
+        again = await _started(history_url)
+        try:
+            return await again.resume(SERIES.server_uid)
+        finally:
+            await again.stop()
+
+    point = asyncio.run(run())
+    assert point.log_cursors[instance_key(SERIES.source, SERIES.name)] == LogCursor(t1, 2)
+
+
+def test_forget_request_lines_keeps_other_lines(history_url: str) -> None:
+    at = datetime.now(UTC) - timedelta(minutes=1)
+    lines = (LogLine(at, "stdout", "INFO", True, "Received request chatcmpl-1"),
+             LogLine(at, "stdout", "INFO", False, "Avg prompt throughput: 1 tokens/s", seq=1))
+    query = LogQuery(Span(at - timedelta(minutes=1), at + timedelta(minutes=1)), None, None, None, 100)
+
+    async def run() -> tuple[list[str], list[str]]:
+        store = await _started(history_url)
+        try:
+            await store._flush([LogLines(SERIES, lines, LogCursor(at, 2))])
+            before = [line.text for line in (await store.logs(SERIES, query)).lines]
+            store.forget_request_lines(SERIES.server_uid)
+            await store._writer.drain(5)
+            return before, [line.text for line in (await store.logs(SERIES, query)).lines]
+        finally:
+            await store.stop()
+
+    before, after = asyncio.run(run())
+    assert before == ["Avg prompt throughput: 1 tokens/s", "Received request chatcmpl-1"]
+    assert after == ["Avg prompt throughput: 1 tokens/s"]

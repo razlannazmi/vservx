@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
 
 from api.enums import DatabaseState, InstanceSource, StoreState
 from api.watch.usage import UsagePoint
@@ -115,6 +115,27 @@ class StoreTuning:
         )
 
 
+@dataclass(frozen=True)
+class LogLimits:
+    """How much of vLLM's output is read and kept: the VSERVX_LOG_* settings."""
+
+    line_bytes: int
+    lines_per_read: int
+    first_read_lines: int
+    tail_lines: int
+    tail_seconds: float
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> LogLimits:
+        return cls(
+            line_bytes=settings.log_line_bytes,
+            lines_per_read=settings.log_lines_per_read,
+            first_read_lines=settings.log_first_read_lines,
+            tail_lines=settings.log_tail_lines,
+            tail_seconds=settings.log_tail_seconds,
+        )
+
+
 # Records
 
 
@@ -163,6 +184,11 @@ class LogCursor:
     at: datetime | None
     at_count: int = 0
     journal: str | None = None
+
+
+# Lowest to highest. A line without a level counts as INFO.
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+LOG_LEVELS: tuple[LogLevel, ...] = get_args(LogLevel)
 
 
 @dataclass(frozen=True)

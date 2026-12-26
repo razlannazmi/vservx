@@ -3,11 +3,11 @@
 # says what is missing.
 
 services:
-  # Docker access, through a proxy. Unlocks: the Docker containers on this machine.
+  # Docker access, through a proxy. Unlocks: the Docker containers on this machine, and their output.
   # Why not mount /var/run/docker.sock into vservx: the Docker socket is root on the host.
   # ":ro" on it does not help, because anything that can connect can use the whole API.
   # Only this proxy holds the socket. It allows ping, version, listing and inspecting
-  # containers, and inspecting images. Every request that writes is refused (POST=0).
+  # containers, reading their logs, and inspecting images. Every request that writes is refused (POST=0).
   docker-proxy:
     image: tecnativa/docker-socket-proxy:v0.5.0
     environment:
@@ -47,6 +47,11 @@ services:
     # container attribution (/proc/<pid>/cgroup) that match the host's.
     pid: host
     cgroup: host
+    # The host's systemd-journal group, by number. Unlocks: reading system services' output from
+    # the journal mounted below. The number differs between hosts: `getent group systemd-journal`
+    # on the host shows it. Uncomment and set it:
+    # group_add:
+    #   - "101"
     depends_on:
       - docker-proxy
     restart: unless-stopped
@@ -71,6 +76,13 @@ services:
       - /etc/systemd/system:/etc/systemd/system:ro
       # On distributions without a merged /usr, use /lib/systemd/system instead.
       - /usr/lib/systemd/system:/usr/lib/systemd/system:ro
+      # The host's journal (read-only). Unlocks: systemd services' output, kept in the history store
+      # and shown on the Logs tab. /etc/machine-id tells journalctl which journal is the host's.
+      # Delete a journal directory the host doesn't have: Docker would create it empty, and an
+      # empty /var/log/journal makes journald keep its logs on disk from its next start.
+      - /var/log/journal:/var/log/journal:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
     # GPUs. Unlocks: GPU metrics and processes through nvidia-smi, which the NVIDIA
     # container runtime provides. On a host without the NVIDIA container toolkit,
     # delete this block: "docker compose up" fails there otherwise.

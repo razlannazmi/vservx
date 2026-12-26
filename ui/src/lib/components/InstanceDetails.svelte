@@ -5,10 +5,12 @@
   import { missedReadings, shortNumber, thresholdState, type Marker, type SeriesColor, type SeriesSpec } from "$lib/chart";
   import type { Dashboard } from "$lib/charts/dashboard.svelte";
   import PanelGrid from "$lib/components/charts/PanelGrid.svelte";
+  import InstanceLogs from "$lib/components/InstanceLogs.svelte";
   import StatPanel from "$lib/components/charts/StatPanel.svelte";
   import ThresholdDialog from "$lib/components/charts/ThresholdDialog.svelte";
   import TimeSeriesPanel from "$lib/components/charts/TimeSeriesPanel.svelte";
   import { degradedNotice, history, isoTime, LONG_RANGE_POLL_MS, markerLabel, reachesBack } from "$lib/history.svelte";
+  import { MARKER_WINDOW_MS } from "$lib/logs";
   import { every } from "$lib/poll";
   import { loadThresholds } from "$lib/thresholds";
   import { duration, easeOut } from "$lib/motion";
@@ -29,7 +31,9 @@
   // - Within the in-memory window, the panels draw `points`, kept current by each poll.
   // - A range reaching back further is fetched from the history store into `longPoints`: again when the
   //   range or span changes, and every minute while live. Served from memory instead, it says so.
-  // - With a history store, the instance's state changes are markers on the panels.
+  // - With a history store, the instance's state changes are markers on the panels. Clicking one opens
+  //   Logs, with the window around it.
+  // - `view` picks Charts or Logs; Logs is there whatever the instance's state, a crash's lines most of all.
   let {
     workspaceId,
     serverId,
@@ -37,6 +41,7 @@
     instance,
     operator,
     dashboard,
+    view = $bindable("charts"),
   }: {
     workspaceId: number;
     serverId: number;
@@ -44,7 +49,13 @@
     instance: WatchedInstanceRead;
     operator: boolean;
     dashboard: Dashboard;
+    view?: "charts" | "logs";
   } = $props();
+
+  const VIEWS = [
+    { value: "charts", label: "Charts" },
+    { value: "logs", label: "Logs" },
+  ] as const;
 
   let points = $state.raw<UsagePointRead[]>([]);
   let longPoints = $state.raw<UsagePointRead[]>([]);
@@ -268,6 +279,12 @@
     else limitsFor = null;
   }
 
+  // A marker's moment, in Logs.
+  function openLogs(at: number) {
+    dashboard.span = { from: at - MARKER_WINDOW_MS, to: at + MARKER_WINDOW_MS, by: "zoom" };
+    view = "logs";
+  }
+
   function saved(read: ThresholdRead) {
     thresholds = thresholds.map((each) => (each.metric === read.metric ? read : each));
   }
@@ -295,7 +312,24 @@
       <span>{instance.framework === "vllm" ? "vLLM" : instance.framework} <span class="font-mono">{instance.version ?? "—"}</span></span>
     </p>
 
-    {#if instance.state === "ready"}
+    <div role="group" aria-label="View" class="inline-flex rounded-md border text-xs">
+      {#each VIEWS as each (each.value)}
+        {@const checked = view === each.value}
+        <button
+          type="button"
+          aria-pressed={checked}
+          class="px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset
+                 {checked ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}"
+          onclick={() => (view = each.value)}
+        >
+          {each.label}
+        </button>
+      {/each}
+    </div>
+
+    {#if view === "logs"}
+      <InstanceLogs {workspaceId} {serverId} {instance} {dashboard} />
+    {:else if instance.state === "ready"}
       <!-- Five across once there's room, otherwise three then two. -->
       <div class="@container">
         <div class="grid grid-cols-3 gap-1.5 @min-[36rem]:grid-cols-5 @min-[36rem]:gap-2">
@@ -316,6 +350,7 @@
           unit="req"
           points={shown}
           {markers}
+          onmarker={openLogs}
           series={REQUESTS}
           format={whole}
           tick={requestTick}
@@ -328,6 +363,7 @@
           unit="%"
           points={shown}
           {markers}
+          onmarker={openLogs}
           series={KV_CACHE}
           format={percent}
           max={100}
@@ -340,6 +376,7 @@
           unit="tok/s"
           points={shown}
           {markers}
+          onmarker={openLogs}
           series={TOKENS}
           format={whole}
           tick={(value) => `${shortNumber(value)} tok/s`}
@@ -350,6 +387,7 @@
           unit="s"
           points={shown}
           {markers}
+          onmarker={openLogs}
           series={TTFT}
           format={formatSeconds}
           threshold={limits("ttft_seconds")}

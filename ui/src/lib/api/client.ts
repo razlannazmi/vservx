@@ -53,6 +53,8 @@ export type GpuHistoryRead = Schemas["GpuHistoryRead"];
 export type GpuSeriesRead = Schemas["GpuSeriesRead"];
 export type GpuPointRead = Schemas["GpuPointRead"];
 export type StateChangeRead = Schemas["StateChangeRead"];
+export type LogPageRead = Schemas["LogPageRead"];
+export type LogLineRead = Schemas["LogLineRead"];
 
 const listeners = new Set<(signal: ApiSignal) => void>();
 

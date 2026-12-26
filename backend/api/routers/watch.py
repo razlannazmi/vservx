@@ -13,10 +13,17 @@ from api.db.base import utcnow
 from api.db.deps import SessionDep
 from api.enums import InstanceSource
 from api.history.deps import HistoryDep
-from api.history.types import SeriesRef, Span
+from api.history.types import LOG_LEVELS, LogLevel, LogLine, LogQuery, SeriesRef, Span
 from api.models import Server, User
 from api.routers.servers import get_server_or_404
-from api.schemas.history import GpuHistoryRead, GpuPointRead, GpuSeriesRead, StateChangeRead
+from api.schemas.history import (
+    GpuHistoryRead,
+    GpuPointRead,
+    GpuSeriesRead,
+    LogLineRead,
+    LogPageRead,
+    StateChangeRead,
+)
 from api.schemas.watch import InstanceHistoryRead, ServerWatchRead, WatchSummaryRead
 from api.service.servers import can_see_this_machine
 from api.watch.server import usage_read
@@ -47,15 +54,44 @@ def _span(start: Annotated[datetime | None, Query(alias="from")] = None,
     return Span(start, end)
 
 
+def _bounded(name: str, value: int | None, default: int, most: int) -> int:
+    if value is None:
+        return default
+    if value > most:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name} can be at most {most}")
+    return value
+
+
 def _max_points(max_points: Annotated[int | None, Query(ge=1)] = None) -> int:
     """history_points by default, and at most history_max_points."""
     settings = get_settings()
-    if max_points is None:
-        return settings.history_points
-    if max_points > settings.history_max_points:
+    return _bounded("max_points", max_points, settings.history_points, settings.history_max_points)
+
+
+def _log_limit(limit: Annotated[int | None, Query(ge=1)] = None) -> int:
+    """log_page_lines by default, and at most log_page_max_lines."""
+    settings = get_settings()
+    return _bounded("limit", limit, settings.log_page_lines, settings.log_page_max_lines)
+
+
+def _tail(tail: Annotated[int | None, Query(ge=1)] = None) -> int:
+    """log_tail_lines by default, and at most that."""
+    lines = get_settings().log_tail_lines
+    return _bounded("tail", tail, lines, lines)
+
+
+def _before(before: str | None = None) -> str | None:
+    """A page's next_before: "<at iso>|<seq>"."""
+    if before is None:
+        return None
+    at, _, seq = before.rpartition("|")
+    try:
+        datetime.fromisoformat(at)
+        int(seq)
+    except ValueError:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail=f"max_points can be at most {settings.history_max_points}")
-    return max_points
+                            detail="before must be a page's next_before") from None
+    return before
 
 
 SpanDep = Annotated[Span, Depends(_span)]
@@ -133,6 +169,42 @@ async def list_events(server_id: int, access: WorkspaceAccessDep, session: Sessi
                             name=change.series.name if change.series else None, from_state=change.from_state,
                             to_state=change.to_state, message=change.message)
             for change in await history.events(server.uid, span, series)]
+
+
+def _log_line(line: LogLine) -> LogLineRead:
+    return LogLineRead(at=line.at, stream=line.stream, level=line.level, text=line.text)
+
+
+def _shown(line: LogLine, level: LogLevel | None, text: str | None) -> bool:
+    # The store's filters, for a live tail: a line without a level counts as INFO.
+    own = line.level if line.level in LOG_LEVELS else "INFO"
+    if level is not None and LOG_LEVELS.index(own) < LOG_LEVELS.index(level):
+        return False
+    return text is None or text.casefold() in line.text.casefold()
+
+
+@router.get("/servers/{server_id}/instances/{name}/logs", response_model=LogPageRead)
+async def list_instance_logs(server_id: int, name: str, access: WorkspaceAccessDep, session: SessionDep,
+                             user: CurrentUserDep, watcher: WatcherDep, history: HistoryDep, span: SpanDep,
+                             limit: Annotated[int, Depends(_log_limit)], tail: Annotated[int, Depends(_tail)],
+                             before: Annotated[str | None, Depends(_before)],
+                             source: InstanceSource = InstanceSource.DOCKER, level: LogLevel | None = None,
+                             q: str | None = None) -> LogPageRead:
+    """An instance's output, newest first, at `level` or above and containing `q` (any case).
+
+    - With a history store: what's stored over the span, `limit` lines a page; `before` asks for the next page.
+    - Without one: its newest `tail` lines, read now and not kept.
+    """
+    server = await _visible_server(session, access, user, server_id)
+    if not watcher.knows_instance(server_id, source, name):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    q = q or None
+    if history.persistent:
+        page = await history.logs(SeriesRef(server.uid, source, name), LogQuery(span, level, q, before, limit))
+        return LogPageRead(stored=True, lines=[_log_line(line) for line in page.lines], next_before=page.next_before)
+    lines = await watcher.tail_logs(server_id, source, name, tail)
+    return LogPageRead(stored=False, lines=[_log_line(line) for line in reversed(lines) if _shown(line, level, q)],
+                       next_before=None)
 
 
 # Open to every member: it only reads, and it's limited to once every few seconds per server.

@@ -160,22 +160,27 @@ async def get_server(server_id: int, access: WorkspaceAccessDep, session: Sessio
 
 @router.patch("/{server_id}", response_model=ServerRead, dependencies=_operator_only)
 async def update_server(
-    server_id: int, data: ServerUpdate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep
+    server_id: int, data: ServerUpdate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep,
+    history: HistoryDep,
 ) -> Server:
     server = await get_server_or_404(session, access, server_id)
     kind = data.kind or server.kind
     if ServerKind.THIS_MACHINE in (kind, server.kind):
-        # Operators may rename this machine; anything else about it is for app admins.
-        if data.model_fields_set - {"name"}:
+        # Operators may rename this machine and switch its request lines; anything else about it is for app admins.
+        if data.model_fields_set - {"name", "keep_request_logs"}:
             _require_app_admin(user)
         if kind is ServerKind.THIS_MACHINE and server.kind is not ServerKind.THIS_MACHINE:
             await _check_can_hold_this_machine(session, user, access.workspace.id)
+    kept_requests = server.keep_request_logs
     try:
         apply_server_update(server, data)
         await check_links(session, server)
     except ValueError as exc:
         raise _unprocessable(exc) from None
     await session.commit()
+    if kept_requests and not server.keep_request_logs:
+        # Switched off: the request lines already stored go too.
+        history.forget_request_lines(server.uid)
     return server
 
 

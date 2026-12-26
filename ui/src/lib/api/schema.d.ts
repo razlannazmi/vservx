@@ -699,6 +699,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Instance Logs
+         * @description An instance's output, newest first, at `level` or above and containing `q` (any case).
+         *
+         *     - With a history store: what's stored over the span, `limit` lines a page; `before` asks for the next page.
+         *     - Without one: its newest `tail` lines, read now and not kept.
+         */
+        get: operations["list_instance_logs_api_workspaces__workspace_id__servers__server_id__instances__name__logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/servers/{server_id}/refresh": {
         parameters: {
             query?: never;
@@ -1238,6 +1261,32 @@ export interface components {
             /** To Revision */
             to_revision: string;
         };
+        /** LogLineRead */
+        LogLineRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Stream */
+            stream: string;
+            /** Level */
+            level: string | null;
+            /** Text */
+            text: string;
+        };
+        /**
+         * LogPageRead
+         * @description An instance's output, newest first.
+         */
+        LogPageRead: {
+            /** Stored */
+            stored: boolean;
+            /** Lines */
+            lines: components["schemas"]["LogLineRead"][];
+            /** Next Before */
+            next_before: string | null;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Email */
@@ -1432,6 +1481,11 @@ export interface components {
              * @default false
              */
             jump_only: boolean;
+            /**
+             * Keep Request Logs
+             * @default false
+             */
+            keep_request_logs: boolean;
             /** Password */
             password?: string | null;
             /** Sudo Password */
@@ -1468,6 +1522,11 @@ export interface components {
              * @default false
              */
             jump_only: boolean;
+            /**
+             * Keep Request Logs
+             * @default false
+             */
+            keep_request_logs: boolean;
             /** Id */
             id: number;
             /** Has Password */
@@ -1515,6 +1574,8 @@ export interface components {
             jump_server_id?: number | null;
             /** Jump Only */
             jump_only?: boolean | null;
+            /** Keep Request Logs */
+            keep_request_logs?: boolean | null;
             /** Password */
             password?: string | null;
             /** Sudo Password */
@@ -1555,6 +1616,8 @@ export interface components {
             usage_interval_seconds: number;
             /** History Minutes */
             history_minutes: number;
+            /** Log Message */
+            log_message: string | null;
         };
         /** SignupRequest */
         SignupRequest: {
@@ -1882,6 +1945,8 @@ export interface components {
             running_trend: (number | null)[];
             /** Changed At */
             changed_at: string | null;
+            /** Log Message */
+            log_message: string | null;
         };
         /** WorkspaceCreate */
         WorkspaceCreate: {
@@ -3434,6 +3499,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StateChangeRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instance_logs_api_workspaces__workspace_id__servers__server_id__instances__name__logs_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+                level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                tail?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPageRead"];
                 };
             };
             /** @description Validation Error */

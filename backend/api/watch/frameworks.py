@@ -67,6 +67,8 @@ class Container:
     # The launch settings snapshots are made from; None when Docker didn't send them.
     launch: RawLaunch | None = field(default=None, repr=False)
     source: InstanceSource = InstanceSource.DOCKER
+    # Docker's log driver (json-file, local, journald, none, …); empty when not read.
+    log_driver: str = ""
 
 
 @dataclass(frozen=True)

@@ -42,6 +42,7 @@
   // - Full screen, the panel is the dialog's whole content: no frame of its own, and its close button
   //   sits in the header's icon row where ⤢ is in the grid.
   // - `markers` are dashed vertical lines over the series; the tooltip names those under the pointer.
+  //   With `onmarker`, a click on one (not the end of a zoom drag) passes its time.
   let {
     title,
     unit,
@@ -57,6 +58,7 @@
     fullscreen = false,
     onthresholds,
     onclose,
+    onmarker,
   }: {
     title: string;
     unit: string;
@@ -72,6 +74,7 @@
     fullscreen?: boolean;
     onthresholds?: () => void;
     onclose?: () => void;
+    onmarker?: (at: number) => void;
   } = $props();
 
   type Publishing = uPlot & { setCursor(opts: { left: number; top: number }, fire: boolean, publish: boolean): void };
@@ -283,8 +286,8 @@
   }
 
   // The markers within a few pixels of the pointer, `left` pixels into the plot.
-  function marksNear(made: uPlot, left: number): string[] {
-    return markers.filter((marker) => Math.abs(made.valToPos(marker.at / 1000, "x") - left) <= 6).map((marker) => marker.label);
+  function marksNear(made: uPlot, left: number): Marker[] {
+    return markers.filter((marker) => Math.abs(made.valToPos(marker.at / 1000, "x") - left) <= 6);
   }
 
   // The y-axis is as wide as its longest label, since labels carry units ("1.2k tok/s").
@@ -315,15 +318,27 @@
       // - uPlot's setCursor takes a third "publish to the sync group" argument its types leave out.
       (made as Publishing).setCursor({ left: event.clientX - box.left, top: event.clientY - box.top }, true, true);
     };
+    // A click on a marker, but not the end of a drag that zooms.
+    let pressedAt = 0;
+    const press = (event: PointerEvent) => (pressedAt = event.clientX);
+    const click = (event: MouseEvent) => {
+      if (!onmarker || Math.abs(event.clientX - pressedAt) > 4) return;
+      const near = marksNear(made, event.clientX - over.getBoundingClientRect().left)[0];
+      if (near) onmarker(near.at);
+    };
     over.addEventListener("pointerenter", enter);
     over.addEventListener("pointerleave", leave);
     over.addEventListener("pointerdown", follow);
+    over.addEventListener("pointerdown", press);
     over.addEventListener("pointermove", follow);
+    over.addEventListener("click", click);
     return () => {
       over.removeEventListener("pointerenter", enter);
       over.removeEventListener("pointerleave", leave);
       over.removeEventListener("pointerdown", follow);
+      over.removeEventListener("pointerdown", press);
       over.removeEventListener("pointermove", follow);
+      over.removeEventListener("click", click);
     };
   }
 
@@ -331,7 +346,8 @@
     const idx = made.cursor.idx;
     const left = made.cursor.left ?? -1;
     const reading = idx !== null && idx !== undefined;
-    const marks = left < 0 ? [] : marksNear(made, left);
+    const marks = left < 0 ? [] : marksNear(made, left).map((marker) => marker.label);
+    made.over.style.cursor = onmarker && marks.length > 0 ? "pointer" : "";
     if (active !== id || left < 0 || (!reading && marks.length === 0)) {
       tip = null;
       return;
@@ -421,6 +437,9 @@
         {#each tip.marks as mark, index (index)}
           <div class="font-medium">{mark}</div>
         {/each}
+        {#if onmarker && tip.marks.length > 0}
+          <div class="text-muted-foreground">Click for logs</div>
+        {/if}
         {#each tip.rows as row (row.label)}
           <div class="flex justify-between gap-3">
             <span class="inline-flex items-center gap-1.5">
@@ -487,6 +506,11 @@
           {max}
           {threshold}
           {dashboard}
+          onmarker={onmarker &&
+            ((at: number) => {
+              viewing = false;
+              onmarker(at);
+            })}
           fullscreen
           onclose={() => (viewing = false)}
           height={Math.max(160, (innerHeight.current ?? 600) - 200)}

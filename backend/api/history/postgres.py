@@ -133,7 +133,7 @@ class PostgresStore:
         return await self._read(lambda: self._reader.events(server_uid, span, series))
 
     async def logs(self, series: SeriesRef, query: LogQuery) -> LogPage:
-        raise HistoryUnavailable
+        return await self._read(lambda: self._reader.logs(series, query))
 
     async def audit(self, query: AuditQuery) -> AuditPage:
         raise HistoryUnavailable

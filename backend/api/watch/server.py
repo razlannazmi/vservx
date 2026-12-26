@@ -1,7 +1,8 @@
 """Watching one server: one SSH connection kept open, looking for instances every so often, and
-reading their health and usage, and the GPUs, every round."""
+reading their health and usage, and the GPUs, every round, and their output every so often."""
 
 import asyncio
+import getpass
 import logging
 import random
 from collections import Counter
@@ -9,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
+from functools import partial
 
 import asyncssh
 
@@ -23,10 +25,15 @@ from api.enums import (
     SystemdStatus,
     WatchState,
 )
+from api.history.clean import CleanPolicy, RawLine, clean
 from api.history.types import (
     GpuReading,
     HistoryStore,
     HistoryUnavailable,
+    LogCursor,
+    LogLimits,
+    LogLine,
+    LogLines,
     Record,
     SeriesRef,
     StateChange,
@@ -70,6 +77,17 @@ from api.watch.frameworks import (
     split_instance_key,
 )
 from api.watch.gpus import COMPUTE_APPS_COMMAND, GPU_COMMAND, Gpu, gpu_users, parse_compute_apps, parse_gpus
+from api.watch.logs import (
+    JOURNAL_CONTAINER_HINT,
+    advance,
+    docker_logs_args,
+    journal_command,
+    journal_problem,
+    log_driver_problem,
+    new_lines,
+    parse_docker_logs,
+    parse_journal,
+)
 from api.watch.shell import CantReachPort, CommandResult, PortClosed, ServerShell, Shell
 from api.watch.states import Probe, instance_state
 from api.watch.systemd import (
@@ -106,6 +124,8 @@ IMAGE_TRIES = 3
 # Units asked about in one `systemctl show`.
 SHOW_BATCH = 200
 SYSTEMD_UNREADABLE = "Couldn't read systemd services"
+NO_JOURNALCTL = "journalctl isn't available on this server, so system services' output can't be kept."
+LOG_READ_TIMED_OUT = "reading it timed out"
 # Answers that mean the server has no systemd to read: not an error.
 _NO_SYSTEMD = ("System has not been booted with systemd", "Failed to connect to bus")
 # A unit with processes: one whose unit file is gone is still shown while these last.
@@ -132,6 +152,8 @@ class WatchConfig:
     sudo_password: str | None = field(repr=False)
     # This machine is watched through a LocalShell: no hops, no SSH.
     kind: ServerKind = ServerKind.SSH
+    # The server's "Keep request lines" switch: vLLM's per-request lines are stored only when on.
+    keep_request_logs: bool = False
 
 
 @dataclass
@@ -152,6 +174,46 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "")
 
 
+def _numbered(lines: tuple[LogLine, ...], cursor: LogCursor | None) -> tuple[LogLine, ...]:
+    """Each line's seq: its place among the lines at its time, after the ones the cursor already covered."""
+    counts: Counter[datetime] = Counter()
+    if cursor is not None and cursor.at is not None:
+        counts[cursor.at] = cursor.at_count
+    numbered = []
+    for line in lines:
+        numbered.append(replace(line, seq=counts[line.at]))
+        counts[line.at] += 1
+    return tuple(numbered)
+
+
+def _local_user() -> str:
+    # getpass raises when the process's user has no name, as in some containers.
+    try:
+        return getpass.getuser()
+    except OSError:
+        return "vservx's user"
+
+
+async def _side_by_side(calls: list[Callable[[], Awaitable[None]]]) -> None:
+    """Run the calls PROBES_AT_ONCE at a time.
+
+    - A few slow ones can't push the round past its time limit and get the whole server called unreachable.
+    - When one fails (the connection broke under it), the rest are cancelled and the round fails on its error.
+    """
+    at_once = asyncio.Semaphore(PROBES_AT_ONCE)
+
+    async def limited(call: Callable[[], Awaitable[None]]) -> None:
+        async with at_once:
+            await call()
+
+    try:
+        async with asyncio.TaskGroup() as group:
+            for call in calls:
+                group.create_task(limited(call))
+    except ExceptionGroup as failed:
+        raise failed.exceptions[0] from None
+
+
 def usage_read(point: UsagePoint) -> UsagePointRead:
     return UsagePointRead(at=point.at, running=point.running, waiting=point.waiting,
                           kv_cache_percent=point.kv_cache_percent, tokens_in_per_s=point.tokens_in_per_s,
@@ -164,8 +226,9 @@ class ServerWatch:
                  history: HistoryStore | None = None) -> None:
         """`histories` (instance_key -> history) belongs to the caller, so it outlives this
         watch when the server's settings change and a new one takes over. `recorder` writes launch
-        snapshots; without one, none are taken. `history` gets usage and GPU readings and state
-        changes; without one, nothing is kept beyond `histories`."""
+        snapshots; without one, none are taken. `history` gets usage and GPU readings, state
+        changes and, while it's persistent, the instances' output; without one, nothing is kept
+        beyond `histories`."""
         self.config = config
         self._recorder = recorder
         self._history = history
@@ -195,6 +258,24 @@ class ServerWatch:
         self._limiter = limiter
         self._histories = histories
         self._history_length = max(1, round(settings.history_minutes * 60 / settings.usage_interval_seconds))
+        self._log_limits = LogLimits.from_settings(settings)
+        # Reading output, by instance_key:
+        # - where the next read starts, from the store at resume, then from each read
+        # - when this watch last read it, and the level of the last line kept
+        # - (running, ready) at the round before, to read once more when it stops
+        # - why it can't be read, as shown
+        self._log_cursors: dict[str, LogCursor] = {}
+        self._log_read_at: dict[str, datetime] = {}
+        self._log_levels: dict[str, str | None] = {}
+        self._log_was: dict[str, tuple[bool, bool]] = {}
+        self._log_messages: dict[str, str] = {}
+        self._log_failing: set[str] = set()
+        # Why system services' output can't be read, as shown.
+        self._journal_message: str | None = None
+        # The open connection, for live tails between rounds; None while not connected.
+        self._shell: ServerShell | None = None
+        # instance_key -> (lines asked for, when read by the loop's clock, the lines), for live tails.
+        self._tails: dict[str, tuple[int, float, list[LogLine]]] = {}
         self._round_limit = 2 * settings.ssh_connect_timeout
         # In a container, what this machine can't see of its host, by part (see local.container_hints).
         this_machine = config.kind is ServerKind.THIS_MACHINE
@@ -287,6 +368,13 @@ class ServerWatch:
 
     async def _watch(self, shell: ServerShell) -> None:
         """Rounds until the connection fails."""
+        self._shell = shell
+        try:
+            await self._rounds(shell)
+        finally:
+            self._shell = None
+
+    async def _rounds(self, shell: ServerShell) -> None:
         loop = asyncio.get_running_loop()
         while True:
             started = loop.time()
@@ -317,6 +405,7 @@ class ServerWatch:
         await self._probe_all(shell, [instance for instance in self._instances.values()
                                       if instance.container.status == "running"])
         await self._read_gpus(shell, retry=overdue)
+        await self._read_logs(shell)
         self._record_states()
         self._read_at = utcnow()
 
@@ -357,6 +446,7 @@ class ServerWatch:
             if instance.container.source in read and key not in found:
                 del self._instances[key]
                 self._histories.pop(key, None)
+                self._tails.pop(key, None)
         self._found_at = utcnow()
         kept = [instance.container for instance in self._instances.values() if instance.container.source not in read]
         await self._record(shell, containers + kept, frozenset(read))
@@ -682,22 +772,7 @@ class ServerWatch:
     # Reading usage
 
     async def _probe_all(self, shell: ServerShell, instances: list[_Instance]) -> None:
-        """Read the instances side by side, so a few slow ones can't push the round past its time
-        limit and get the whole server called unreachable."""
-        at_once = asyncio.Semaphore(PROBES_AT_ONCE)
-
-        async def probe(instance: _Instance) -> None:
-            async with at_once:
-                await self._probe(shell, instance)
-
-        try:
-            async with asyncio.TaskGroup() as group:
-                for instance in instances:
-                    group.create_task(probe(instance))
-        except ExceptionGroup as failed:
-            # The connection broke under one of them, and the rest were cancelled: the round fails
-            # on that error, as it did when they were read one at a time.
-            raise failed.exceptions[0] from None
+        await _side_by_side([partial(self._probe, shell, instance) for instance in instances])
 
     async def _probe(self, shell: ServerShell, instance: _Instance) -> None:
         host, port = target(instance.container, instance.spec.port, instance.spec.host)
@@ -811,6 +886,7 @@ class ServerWatch:
             return
         self._resumed, self._resume_failing = True, False
         self._stored_server, self._stored = point.server_state, dict(point.instance_states)
+        self._log_cursors = dict(point.log_cursors)
         self._record_server_state()
 
     def _record_server_state(self) -> None:
@@ -848,6 +924,149 @@ class ServerWatch:
                 self._write(StateChange(self.config.server_uid, self._series(key), now, self._stored.pop(key), None,
                                         None))
 
+    # Reading output
+
+    async def _read_logs(self, shell: ServerShell) -> None:
+        """Read the new output of each instance that's due, and store it.
+
+        - Only with a persistent store, and once resume has said where the last run stopped.
+        - Due: not read yet by this watch; running, and log_interval_seconds since the last read; or it
+          left READY or its container stopped since the round before, so a crash's last lines are kept.
+        """
+        if self._history is None or not self._history.persistent or not self._resumed:
+            return
+        for gone in [key for key in self._log_was if key not in self._instances]:
+            for kept in (self._log_read_at, self._log_levels, self._log_was, self._log_messages):
+                kept.pop(gone, None)
+            self._log_failing.discard(gone)
+        now = utcnow()
+        interval = timedelta(seconds=self._settings.log_interval_seconds)
+        due = []
+        for key, instance in self._instances.items():
+            running = instance.container.status == "running"
+            ready = instance.state is InstanceState.READY
+            last, was = self._log_read_at.get(key), self._log_was.get(key)
+            stopped = was is not None and ((was[0] and not running) or (was[1] and not ready))
+            if last is None or (running and now - last >= interval) or stopped:
+                due.append(partial(self._read_log, shell, key, instance))
+            self._log_was[key] = (running, ready)
+        await _side_by_side(due)
+
+    async def _read_log(self, shell: ServerShell, key: str, instance: _Instance) -> None:
+        """One read. A read that times out fails alone: the round, and the server's state, go on."""
+        try:
+            await self._read_log_once(shell, key, instance)
+        except TimeoutError:
+            self._log_unreadable(key, CommandResult(-1, "", LOG_READ_TIMED_OUT), None)
+
+    async def _read_log_once(self, shell: ServerShell, key: str, instance: _Instance) -> None:
+        container = instance.container
+        cursor = self._log_cursors.get(key)
+        first = cursor is None or cursor.at is None
+        lines = self._log_limits.first_read_lines if first else self._log_limits.lines_per_read
+        journal = None
+        if container.source is InstanceSource.DOCKER:
+            if self._docker.prefix is None:
+                return  # Docker can't be reached now: tried again next round
+            args = docker_logs_args(container.name, cursor, container.started_at, lines)
+            result = await run_docker(shell, self._docker, args, self.config.sudo_password)
+            if result.exit_status != 0:
+                self._log_unreadable(key, result, log_driver_problem(result, container.log_driver))
+                return
+            raw = new_lines(parse_docker_logs(result.stdout, result.stderr), cursor)
+        else:
+            if "journal" in self._hints:
+                self._journal_message = self._hints["journal"]
+                return
+            after = cursor.journal if cursor else None
+            since = cursor.at if cursor and cursor.at else container.started_at
+            user = container.source is InstanceSource.SYSTEMD_USER
+            result = await shell.run(journal_command(container.name, user, after, since,
+                                                     self._log_limits.first_read_lines))
+            if not user:
+                username = self.config.hops[-1].username if self.config.hops else _local_user()
+                problem = journal_problem(result.stderr, username)
+                if problem is not None and self._in_container:
+                    problem = JOURNAL_CONTAINER_HINT
+                self._journal_message = NO_JOURNALCTL if result.exit_status == 127 else problem
+            if result.exit_status != 0:
+                if after is not None:
+                    # The journal may have been rotated past the cursor: the next read goes by time.
+                    self._log_cursors[key] = replace(cursor, journal=None)
+                self._log_unreadable(key, result, None)
+                return
+            parsed, journal = parse_journal(result.stdout)
+            # After journald's own cursor, every entry is new.
+            raw = parsed if after is not None else new_lines(parsed, cursor)
+        self._log_read_at[key] = utcnow()
+        self._log_messages.pop(key, None)
+        if key in self._log_failing:
+            self._log_failing.discard(key)
+            logger.warning("Server %s, instance %s: reading its output again", self.config.server_id,
+                           container.name)
+        if raw or (journal is not None and journal != (cursor.journal if cursor else None)):
+            self._store_lines(key, instance, cursor, raw, journal)
+
+    def _store_lines(self, key: str, instance: _Instance, cursor: LogCursor | None, raw: list[RawLine],
+                     journal: str | None) -> None:
+        secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
+        policy = CleanPolicy(self.config.keep_request_logs, secrets, self._log_limits)
+        cleaned = clean(raw, policy, self._log_levels.get(key))
+        if cleaned.lines:
+            self._log_levels[key] = cleaned.lines[-1].level
+        moved = advance(cursor, raw, journal)
+        self._log_cursors[key] = moved
+        self._write(LogLines(self._series(key), _numbered(cleaned.lines, cursor), moved))
+
+    def _log_unreadable(self, key: str, result: CommandResult, message: str | None) -> None:
+        """A failed read: shown when there's something to do about it, and logged once until a read works."""
+        self._log_read_at[key] = utcnow()
+        if message is not None:
+            self._log_messages[key] = message
+        if key not in self._log_failing:
+            self._log_failing.add(key)
+            reason = _first_line(result.stderr + result.stdout) or f"exit status {result.exit_status}"
+            logger.warning("Server %s, instance %s: couldn't read its output: %s", self.config.server_id,
+                           split_instance_key(key)[1], reason)
+
+    async def tail(self, key: str, lines: int) -> list[LogLine]:
+        """The instance's newest `lines` lines of output, cleaned, oldest first: read through the open
+        connection, not stored.
+
+        - One read serves every ask for log_tail_seconds, so a page polling it runs few commands.
+        - [] while not connected, for an instance not found, or when the output can't be read.
+        """
+        loop = asyncio.get_running_loop()
+        cached = self._tails.get(key)
+        if cached is not None and cached[0] == lines and loop.time() - cached[1] < self._log_limits.tail_seconds:
+            return cached[2]
+        shell, instance = self._shell, self._instances.get(key)
+        if shell is None or instance is None:
+            return []
+        container = instance.container
+        raw: list[RawLine] = []
+        try:
+            if container.source is InstanceSource.DOCKER:
+                if self._docker.prefix is None:
+                    return []
+                args = docker_logs_args(container.name, None, None, lines)
+                result = await run_docker(shell, self._docker, args, self.config.sudo_password)
+                if result.exit_status == 0:
+                    raw = parse_docker_logs(result.stdout, result.stderr)
+            elif "journal" not in self._hints:
+                user = container.source is InstanceSource.SYSTEMD_USER
+                result = await shell.run(journal_command(container.name, user, None, None, lines))
+                if result.exit_status == 0:
+                    raw = parse_journal(result.stdout)[0]
+        except (asyncssh.Error, OSError, TimeoutError):
+            return []
+        secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
+        policy = CleanPolicy(self.config.keep_request_logs, secrets, self._log_limits)
+        # A journald entry of several lines counts once in -n: keep the newest `lines` lines.
+        tailed = list(_numbered(clean(raw[-lines:], policy).lines, None))
+        self._tails[key] = (lines, loop.time(), tailed)
+        return tailed
+
     # Reading back
 
     def _instance_read(self, instance: _Instance) -> WatchedInstanceRead:
@@ -875,6 +1094,7 @@ class ServerWatch:
             usage=usage_read(latest) if latest and instance.state is InstanceState.READY else None,
             running_trend=[point.running for point in history.points] if history else [],
             changed_at=self._changed_at.get(key),
+            log_message=self._log_messages.get(key),
         )
 
     def view(self) -> ServerWatchRead:
@@ -899,6 +1119,7 @@ class ServerWatch:
             gpus=gpus, gpu_message=self._gpu_message,
             usage_interval_seconds=self._settings.usage_interval_seconds,
             history_minutes=self._settings.history_minutes,
+            log_message=self._journal_message,
         )
 
     def summary(self) -> WatchSummaryRead:

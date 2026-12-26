@@ -64,3 +64,22 @@ class StateChangeRead(BaseModel):
     from_state: str | None
     to_state: str | None
     message: str | None
+
+
+class LogLineRead(BaseModel):
+    at: datetime
+    # stdout or stderr; journald's lines are all stdout.
+    stream: str
+    # None when the line has no level of its own, nor a line before it with one.
+    level: str | None
+    text: str
+
+
+class LogPageRead(BaseModel):
+    """An instance's output, newest first."""
+
+    # True: read from the history store. False: the live tail, read now and not kept.
+    stored: bool
+    lines: list[LogLineRead]
+    # Pass as `before` for the next, older page; None when there's nothing older (and for a live tail).
+    next_before: str | None
