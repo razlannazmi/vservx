@@ -160,7 +160,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Upgrade Database */
+        /**
+         * Upgrade Database
+         * @description Upgrade SQLite if it's behind, then the history store if it's behind.
+         */
         post: operations["upgrade_database_api_database_upgrade_post"];
         delete?: never;
         options?: never;
@@ -295,6 +298,47 @@ export interface paths {
          * @description Make any approved account the owner, joining it if needed; the old owner stays on as an operator.
          */
         post: operations["give_workspace_new_owner_api_admin_workspaces__workspace_id__owner_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit
+         * @description Every workspace's audit, and everything done outside one. `user` is an account id.
+         */
+        get: operations["get_audit_api_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App Logs
+         * @description vservx's own log. `level` is the lowest to include; `logger` includes the loggers below it; `q` searches
+         *     messages and tracebacks, ignoring case.
+         */
+        get: operations["get_app_logs_api_admin_logs_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -639,8 +683,78 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Instance History */
+        /**
+         * Get Instance History
+         * @description An instance's usage over the span. From memory, marked degraded, while the store can't answer.
+         */
         get: operations["get_instance_history_api_workspaces__workspace_id__servers__server_id__instances__name__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/gpus/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Gpu History
+         * @description Each GPU's readings over the span. From memory, marked degraded, while the store can't answer.
+         */
+        get: operations["get_gpu_history_api_workspaces__workspace_id__servers__server_id__gpus_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description State changes over the span, oldest first.
+         *
+         *     - Without `name`: the server's and all its instances'.
+         *     - With `name` (and `source`): that instance's only.
+         *     - Needs a history store (409 without one).
+         */
+        get: operations["list_events_api_workspaces__workspace_id__servers__server_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Instance Logs
+         * @description An instance's output, newest first, at `level` or above and containing `q` (any case).
+         *
+         *     - With a history store: what's stored over the span, `limit` lines a page; `before` asks for the next page.
+         *     - Without one: its newest `tail` lines, read now and not kept.
+         */
+        get: operations["list_instance_logs_api_workspaces__workspace_id__servers__server_id__instances__name__logs_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -801,6 +915,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/history/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History Status
+         * @description Whether history is kept, and for how long. The queue and errors are for admins only.
+         */
+        get: operations["history_status_api_history_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Audit
+         * @description The workspace's own audit, for its owner: always this workspace's entries, whatever else is asked.
+         */
+        get: operations["workspace_audit_api_workspaces__workspace_id__audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -863,6 +1017,32 @@ export interface components {
             /** Member Count */
             member_count: number;
         };
+        /** AppLogEntryRead */
+        AppLogEntryRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Level */
+            level: string;
+            /** Logger */
+            logger: string;
+            /** Message */
+            message: string;
+            /** Exception */
+            exception: string | null;
+        };
+        /**
+         * AppLogPageRead
+         * @description vservx's own log, newest first.
+         */
+        AppLogPageRead: {
+            /** Entries */
+            entries: components["schemas"]["AppLogEntryRead"][];
+            /** Next Before */
+            next_before: string | null;
+        };
         /** AppSettingsRead */
         AppSettingsRead: {
             /** Signup Open */
@@ -872,6 +1052,50 @@ export interface components {
         AppSettingsUpdate: {
             /** Signup Open */
             signup_open: boolean;
+        };
+        /** AuditEntryRead */
+        AuditEntryRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Action */
+            action: string;
+            /** Result */
+            result: string;
+            /** User Uid */
+            user_uid: string | null;
+            /** User Name */
+            user_name: string | null;
+            /** User Email */
+            user_email: string | null;
+            /** Workspace Uid */
+            workspace_uid: string | null;
+            /** Server Uid */
+            server_uid: string | null;
+            /** Workspace Name */
+            workspace_name: string | null;
+            /** Server Name */
+            server_name: string | null;
+            /** Client Ip */
+            client_ip: string | null;
+            /** Target */
+            target: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * AuditPageRead
+         * @description Audit entries, newest first.
+         */
+        AuditPageRead: {
+            /** Entries */
+            entries: components["schemas"]["AuditEntryRead"][];
+            /** Next Before */
+            next_before: string | null;
         };
         /**
          * AuthType
@@ -931,6 +1155,7 @@ export interface components {
             pending: string[];
             last_upgrade: components["schemas"]["LastUpgradeRead"] | null;
             latest_backup: components["schemas"]["BackupRead"] | null;
+            history?: components["schemas"]["HistoryDatabaseRead"] | null;
         };
         /**
          * DatabaseState
@@ -955,6 +1180,33 @@ export interface components {
          * @enum {string}
          */
         DockerStatus: "unknown" | "plain" | "sudo" | "needs_sudo_password" | "sudo_password_rejected" | "sudo_needs_tty" | "unavailable";
+        /** GpuHistoryRead */
+        GpuHistoryRead: {
+            /** Interval Seconds */
+            interval_seconds: number;
+            /** Resolution Seconds */
+            resolution_seconds: number;
+            /** Degraded */
+            degraded: boolean;
+            /** Gpus */
+            gpus: components["schemas"]["GpuSeriesRead"][];
+        };
+        /** GpuPointRead */
+        GpuPointRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Utilization Percent */
+            utilization_percent: number | null;
+            /** Memory Used Mib */
+            memory_used_mib: number | null;
+            /** Memory Total Mib */
+            memory_total_mib: number | null;
+            /** Temperature C */
+            temperature_c: number | null;
+        };
         /** GpuRead */
         GpuRead: {
             /** Index */
@@ -971,6 +1223,13 @@ export interface components {
             temperature_c: number | null;
             /** Instances */
             instances: string[];
+        };
+        /** GpuSeriesRead */
+        GpuSeriesRead: {
+            /** Index */
+            index: number;
+            /** Points */
+            points: components["schemas"]["GpuPointRead"][];
         };
         /** GpuTotalsRead */
         GpuTotalsRead: {
@@ -995,6 +1254,39 @@ export interface components {
             database: components["schemas"]["DatabaseState"];
             /** Signup Open */
             signup_open: boolean;
+        };
+        /**
+         * HistoryDatabaseRead
+         * @description The history store's schema, beside SQLite's in the database page.
+         */
+        HistoryDatabaseRead: {
+            state: components["schemas"]["DatabaseState"];
+            /** Current Revision */
+            current_revision: string | null;
+            /** Head Revision */
+            head_revision: string;
+            /** Pending */
+            pending: string[];
+        };
+        /** HistoryStatusRead */
+        HistoryStatusRead: {
+            /** Persistent */
+            persistent: boolean;
+            state: components["schemas"]["StoreState"];
+            /** Retention Days */
+            retention_days: {
+                [key: string]: number;
+            };
+            /** Queued */
+            queued?: number | null;
+            /** Dropped */
+            dropped?: {
+                [key: string]: number;
+            } | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Write At */
+            last_write_at?: string | null;
         };
         /** HopResult */
         HopResult: {
@@ -1040,6 +1332,10 @@ export interface components {
             interval_seconds: number;
             /** History Minutes */
             history_minutes: number;
+            /** Resolution Seconds */
+            resolution_seconds: number;
+            /** Degraded */
+            degraded: boolean;
             /** Points */
             points: components["schemas"]["UsagePointRead"][];
         };
@@ -1095,6 +1391,32 @@ export interface components {
             from_revision: string;
             /** To Revision */
             to_revision: string;
+        };
+        /** LogLineRead */
+        LogLineRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Stream */
+            stream: string;
+            /** Level */
+            level: string | null;
+            /** Text */
+            text: string;
+        };
+        /**
+         * LogPageRead
+         * @description An instance's output, newest first.
+         */
+        LogPageRead: {
+            /** Stored */
+            stored: boolean;
+            /** Lines */
+            lines: components["schemas"]["LogLineRead"][];
+            /** Next Before */
+            next_before: string | null;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1290,6 +1612,11 @@ export interface components {
              * @default false
              */
             jump_only: boolean;
+            /**
+             * Keep Request Logs
+             * @default false
+             */
+            keep_request_logs: boolean;
             /** Password */
             password?: string | null;
             /** Sudo Password */
@@ -1326,6 +1653,11 @@ export interface components {
              * @default false
              */
             jump_only: boolean;
+            /**
+             * Keep Request Logs
+             * @default false
+             */
+            keep_request_logs: boolean;
             /** Id */
             id: number;
             /** Has Password */
@@ -1373,6 +1705,8 @@ export interface components {
             jump_server_id?: number | null;
             /** Jump Only */
             jump_only?: boolean | null;
+            /** Keep Request Logs */
+            keep_request_logs?: boolean | null;
             /** Password */
             password?: string | null;
             /** Sudo Password */
@@ -1413,6 +1747,8 @@ export interface components {
             usage_interval_seconds: number;
             /** History Minutes */
             history_minutes: number;
+            /** Log Message */
+            log_message: string | null;
         };
         /** SignupRequest */
         SignupRequest: {
@@ -1527,6 +1863,35 @@ export interface components {
             /** Next Before */
             next_before: string | null;
         };
+        /**
+         * StateChangeRead
+         * @description A server's state change (source and name None) or an instance's.
+         *
+         *     - from_state None: first seen.
+         *     - to_state None: removed.
+         */
+        StateChangeRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            source: components["schemas"]["InstanceSource"] | null;
+            /** Name */
+            name: string | null;
+            /** From State */
+            from_state: string | null;
+            /** To State */
+            to_state: string | null;
+            /** Message */
+            message: string | null;
+        };
+        /**
+         * StoreState
+         * @description Whether the history store can keep and serve history right now.
+         * @enum {string}
+         */
+        StoreState: "off" | "ok" | "unreachable" | "upgrade_required" | "newer_than_app";
         /**
          * SystemdStatus
          * @description Whether vservx can read systemd services on a server.
@@ -1711,6 +2076,8 @@ export interface components {
             running_trend: (number | null)[];
             /** Changed At */
             changed_at: string | null;
+            /** Log Message */
+            log_message: string | null;
         };
         /** WorkspaceCreate */
         WorkspaceCreate: {
@@ -2268,6 +2635,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminWorkspaceRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audit_api_admin_audit_get: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                user?: number | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_logs_api_admin_logs_get: {
+        parameters: {
+            query?: {
+                level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+                logger?: string | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLogPageRead"];
                 };
             };
             /** @description Validation Error */
@@ -3169,6 +3609,9 @@ export interface operations {
         parameters: {
             query?: {
                 source?: components["schemas"]["InstanceSource"];
+                from?: string | null;
+                to?: string | null;
+                max_points?: number | null;
             };
             header?: never;
             path: {
@@ -3187,6 +3630,121 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceHistoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_gpu_history_api_workspaces__workspace_id__servers__server_id__gpus_history_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                to?: string | null;
+                max_points?: number | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuHistoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_events_api_workspaces__workspace_id__servers__server_id__events_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+                name?: string | null;
+                from?: string | null;
+                to?: string | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateChangeRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_instance_logs_api_workspaces__workspace_id__servers__server_id__instances__name__logs_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+                level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                tail?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPageRead"];
                 };
             };
             /** @description Validation Error */
@@ -3507,6 +4065,64 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CheckKeyRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_status_api_history_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryStatusRead"];
+                };
+            };
+        };
+    };
+    workspace_audit_api_workspaces__workspace_id__audit_get: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                user?: number | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageRead"];
                 };
             };
             /** @description Validation Error */

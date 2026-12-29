@@ -7,17 +7,21 @@
   import { phone } from "$lib/layout.svelte";
   import { navigate, router } from "$lib/router.svelte";
   import { duration, easeOut } from "$lib/motion";
+  import { history } from "$lib/history.svelte";
   import { guardRoute, loadSession, session } from "$lib/session.svelte";
   import { loadWorkspaces, workspaceBySlug, workspaces } from "$lib/workspaces.svelte";
   import DatabaseNotice from "./pages/DatabaseNotice.svelte";
   import { isOwner } from "$lib/permissions";
   import Account from "./pages/Account.svelte";
   import AdminAccounts from "./pages/admin/Accounts.svelte";
+  import AdminAudit from "./pages/admin/Audit.svelte";
   import AdminDatabase from "./pages/admin/Database.svelte";
+  import AdminLogs from "./pages/admin/Logs.svelte";
   import AdminWorkspaces from "./pages/admin/Workspaces.svelte";
   import Keys from "./pages/Keys.svelte";
   import Members from "./pages/Members.svelte";
   import Servers from "./pages/Servers.svelte";
+  import WorkspaceActivity from "./pages/WorkspaceActivity.svelte";
   import WorkspaceSettings from "./pages/WorkspaceSettings.svelte";
   import SignIn from "./pages/SignIn.svelte";
   import SignUp from "./pages/SignUp.svelte";
@@ -34,9 +38,12 @@
     guardRoute();
   });
 
-  // Each account loads its own workspaces.
+  // Each account loads its own workspaces, and whether history is kept and for how long.
   $effect(() => {
-    if (session.user && session.database === "current") void loadWorkspaces();
+    if (session.user && session.database === "current") {
+      void loadWorkspaces();
+      void history.load();
+    }
   });
 
   const route = $derived(router.route);
@@ -104,6 +111,13 @@
                 <h1 class="text-xl font-semibold">Settings</h1>
                 <p class="text-sm text-muted-foreground">Only the workspace's owner can change its settings.</p>
               </div>
+            {:else if route.name === "activity" && isOwner(workspace.role)}
+              <WorkspaceActivity {workspace} />
+            {:else if route.name === "activity"}
+              <div class="p-4 md:p-6">
+                <h1 class="text-xl font-semibold">Activity</h1>
+                <p class="text-sm text-muted-foreground">Only the workspace's owner can see its activity.</p>
+              </div>
             {/if}
           {/if}
         {:else if route.name === "account"}
@@ -114,6 +128,10 @@
           <AdminWorkspaces />
         {:else if isAdmin && route.name === "admin-database"}
           <AdminDatabase />
+        {:else if isAdmin && route.name === "admin-audit"}
+          <AdminAudit />
+        {:else if isAdmin && route.name === "admin-logs"}
+          <AdminLogs />
         {:else}
           <div class="p-4 md:p-6">
             <h1 class="text-xl font-semibold">Page not found</h1>

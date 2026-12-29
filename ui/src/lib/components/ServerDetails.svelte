@@ -9,12 +9,14 @@
   import PanelToolbar from "$lib/components/charts/PanelToolbar.svelte";
   import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
   import ConnectionDetails from "$lib/components/ConnectionDetails.svelte";
+  import GpuHistory from "$lib/components/GpuHistory.svelte";
   import GpuStrip from "$lib/components/GpuStrip.svelte";
   import InstanceDetails from "$lib/components/InstanceDetails.svelte";
   import InstanceTable from "$lib/components/InstanceTable.svelte";
   import SnapshotDrawer from "$lib/components/SnapshotDrawer.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { clockTime, localDateTime, secondsAgo } from "$lib/format";
+  import { history as historyStore } from "$lib/history.svelte";
   import { phone } from "$lib/layout.svelte";
   import { duration, easeOut } from "$lib/motion";
   import { every } from "$lib/poll";
@@ -80,6 +82,8 @@
   const selectedKey = $derived(selectedRef && instanceKey(selectedRef));
   // The selected instance's panels: a new set, live, for each instance picked.
   const dashboard = $derived(selectedKey ? new Dashboard() : null);
+  // The selected instance's Charts or Logs, kept while picking another.
+  let instanceView = $state<"charts" | "logs">("charts");
 
   // The address is the page's (with an instance's ?source=), then the drawer's query.
   $effect(() => {
@@ -255,6 +259,9 @@
     {#if view?.systemd === "unavailable"}
       <p class="text-xs text-muted-foreground">systemd: {view.systemd_message}</p>
     {/if}
+    {#if view?.log_message}
+      <p class="text-xs text-muted-foreground">{view.log_message}</p>
+    {/if}
   </header>
 
   {#if detailsOpen}
@@ -278,7 +285,8 @@
       in:fade={{ duration: duration(150), easing: easeOut }}
     >
       <!-- GPUs first: a few tiles that say how full the server is, above a list that can grow long.
-           On a phone they come last, so whether the containers are up is the first thing seen. -->
+           On a phone they come last, so whether the containers are up is the first thing seen.
+           Their history follows the tiles, fresh for each server. -->
       {#snippet gpus()}
         {#if current.gpus?.length || current.gpu_message}
           <CollapsibleSection id="gpus" title={gpuTitle}>
@@ -288,6 +296,17 @@
               <p class="text-sm text-muted-foreground">{current.gpu_message}</p>
             {/if}
           </CollapsibleSection>
+        {/if}
+        {#if current.gpus?.length}
+          {#key server.id}
+            <GpuHistory
+              {workspaceId}
+              serverId={server.id}
+              gpus={current.gpus}
+              readAt={current.read_at}
+              historyMinutes={current.history_minutes}
+            />
+          {/key}
         {/if}
       {/snippet}
       {#if !phone.current}{@render gpus()}{/if}
@@ -321,7 +340,7 @@
           {@const ready = selected.state === "ready"}
           <CollapsibleSection id="instance" title={`Instance · ${selected.name}`}>
             {#snippet aside()}
-              {#if ready && dashboard}<PanelToolbar {dashboard} />{/if}
+              {#if dashboard && (instanceView === "logs" ? historyStore.persistent : ready)}<PanelToolbar {dashboard} />{/if}
             {/snippet}
             {#if dashboard}
               <InstanceDetails
@@ -331,6 +350,7 @@
                 instance={selected}
                 {operator}
                 {dashboard}
+                bind:view={instanceView}
               />
             {/if}
           </CollapsibleSection>

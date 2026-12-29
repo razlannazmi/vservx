@@ -14,18 +14,25 @@ let created = 0;
 export class Dashboard {
   /** Joins the panels' crosshairs. A counter, since crypto.randomUUID needs a secure context and http on a LAN isn't one. */
   readonly syncKey = `dashboard-${++created}`;
-  /** How far back the history goes, from the history response. */
+  /** How far back the in-memory history goes, from the history response. */
   historyMinutes = $state(30);
+  /** The longest range offered: the in-memory history, or more while a history store keeps it. */
+  maxMinutes = $state(30);
   /** When the newest reading was taken, in ms since epoch. */
   end = $state(Date.now());
   span = $state<Span | null>(null);
   #picked = $state<number | null>(null);
 
-  readonly options = $derived(rangeOptions(this.historyMinutes));
-  /** Minutes shown while live: the range picked, while it's still offered, or else the longest offered. */
-  readonly range = $derived(
-    this.#picked !== null && this.options.includes(this.#picked) ? this.#picked : this.options[this.options.length - 1],
+  /** The presets up to maxMinutes, with the whole in-memory window among them. */
+  readonly options = $derived(
+    [...new Set([...rangeOptions(this.maxMinutes), Math.min(this.historyMinutes, this.maxMinutes)])].sort((a, b) => a - b),
   );
+  /** Minutes shown while live: the range picked, while it's still offered, or else the whole in-memory window. */
+  readonly range = $derived.by(() => {
+    if (this.#picked !== null && this.options.includes(this.#picked)) return this.#picked;
+    const fitting = this.options.filter((minutes) => minutes <= this.historyMinutes);
+    return fitting.at(-1) ?? this.options[0];
+  });
   readonly button = $derived(this.span === null ? "Pause" : this.span.by === "pause" ? "Resume" : "Reset zoom");
   readonly window: { from: number; to: number } = $derived(
     this.span ?? { from: this.end - this.range * 60_000, to: this.end },

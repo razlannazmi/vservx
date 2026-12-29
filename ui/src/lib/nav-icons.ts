@@ -1,5 +1,6 @@
 /** Each workspace page's icon, shared by the phone tabs and the collapsed sidebar so the two never drift. */
 
+import FileClockIcon from "@lucide/svelte/icons/file-clock";
 import KeyRoundIcon from "@lucide/svelte/icons/key-round";
 import ServerIcon from "@lucide/svelte/icons/server";
 import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -11,4 +12,5 @@ export const PAGE_ICONS: Record<WorkspacePageName, typeof ServerIcon> = {
   keys: KeyRoundIcon,
   members: UsersIcon,
   settings: SettingsIcon,
+  activity: FileClockIcon,
 };

@@ -7,9 +7,13 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.config import Settings
-from api.enums import DockerStatus, InstanceState, WatchState, WorkspaceRole
+from api.enums import DockerStatus, InstanceSource, InstanceState, WatchState, WorkspaceRole
+from api.history.types import GpuReading, ResumePoint, SeriesRef, StateChange, UsageReading
+from api.models import Server
 from api.ssh.connect import Hop
 from api.watch.docker import parse_inspect, parse_ps, probe_docker, target
 from api.watch.frameworks import MetricSample, framework_for
@@ -22,8 +26,8 @@ from api.watch.states import Probe, instance_state
 from api.watch.usage import UsageHistory
 from api.watch.vllm import VLLM
 from tests.helpers import (
-    INSPECT_OUTPUT, METRICS_OLD, METRICS_V011, NVIDIA_SMI_OUTPUT, PS_OUTPUT, FakeSSHD, FakeVLLM, Sshd, docker_host,
-    make_key, public_line, wait_for, watched_server,
+    CONTAINER_ID, INSPECT_OUTPUT, METRICS_OLD, METRICS_V011, NVIDIA_SMI_OUTPUT, PS_OUTPUT, SERVER_BODY, Db, FakeSSHD,
+    FakeVLLM, RecordingStore, Sshd, docker_host, make_key, public_line, wait_for, watched_server,
 )
 
 T0 = datetime(2026, 11, 1, 12, tzinfo=UTC)
@@ -152,7 +156,8 @@ def test_http_answer_complete_once_all_in(answer: bytes) -> None:
 
 
 def test_instances_are_probed_side_by_side() -> None:
-    watch = ServerWatch(WatchConfig(server_id=1, hops=[], sudo_password=None), Settings(), asyncio.Semaphore(8), {})
+    watch = ServerWatch(WatchConfig(server_id=1, server_uid="srv-1", hops=[], sudo_password=None), Settings(),
+                        asyncio.Semaphore(8), {})
     running = most = 0
 
     async def probe(shell: object, instance: str) -> None:
@@ -204,12 +209,12 @@ def test_workspace_overview_adds_up() -> None:
 # --- One server's watcher, against an in-process SSH server
 
 
-def _watch(host: FakeSSHD, host_key: str | None = None, recorder: Any = None) -> ServerWatch:
+def _watch(host: FakeSSHD, host_key: str | None = None, recorder: Any = None, history: Any = None) -> ServerWatch:
     hop = Hop(name="gpu-7", host=host.host, port=host.port, username="ubuntu", password="ssh-pw",
               client_key=None, host_key=host_key or public_line(host.host_key))
     settings = Settings(usage_interval_seconds=0.1, discovery_interval_seconds=0.3, ssh_connect_timeout=2.0)
-    return ServerWatch(WatchConfig(server_id=1, hops=[hop], sudo_password="ssh-pw"), settings, asyncio.Semaphore(8), {},
-                       recorder)
+    return ServerWatch(WatchConfig(server_id=1, server_uid="srv-1", hops=[hop], sudo_password="ssh-pw"), settings,
+                       asyncio.Semaphore(8), {}, recorder, history)
 
 
 async def _until(predicate: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -243,6 +248,59 @@ def test_changed_host_key_stops_watching(sshd: Sshd, fake_vllm: FakeVLLM) -> Non
     asyncio.run(asyncio.wait_for(watch.run(), 10))  # returns by itself
     assert watch.view().state is WatchState.HOST_KEY_CHANGED and watch.stopped_at is not None
     assert host.auth_attempts == []  # checked before any credential is sent
+
+
+def test_watch_writes_state_changes_once_across_restart(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
+    docker = docker_host(fake_vllm, sudo_password="ssh-pw")
+    host = sshd(password="ssh-pw", commands=docker)
+    # The last run stored vllm-llama as ready.
+    store = RecordingStore(ResumePoint(None, {"vllm-llama": "ready"}, {}))
+    watch = _watch(host, history=store)
+
+    def changes() -> list[StateChange]:
+        return [record for record in store.written if isinstance(record, StateChange) and record.series is not None]
+
+    def ready() -> bool:
+        view = watch.view()
+        return view.read_at is not None and [i.state for i in view.instances] == [InstanceState.READY]
+
+    async def scenario() -> None:
+        task = asyncio.create_task(watch.run())
+        await _until(ready)
+        assert changes() == []
+        docker.exit(CONTAINER_ID, 1)
+        await _until(lambda: bool(changes()))
+        await asyncio.sleep(0.5)  # a few more rounds
+        task.cancel()
+
+    asyncio.run(scenario())
+    [change] = changes()
+    assert change.series == SeriesRef("srv-1", InstanceSource.DOCKER, "vllm-llama")
+    assert (change.from_state, change.to_state) == ("ready", "crashed")
+
+
+def test_watch_writes_usage_and_gpu_readings(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
+    host = sshd(password="ssh-pw", commands=docker_host(fake_vllm, sudo_password="ssh-pw"))
+    store = RecordingStore()
+    watch = _watch(host, history=store)
+
+    def written(kind: type) -> list[Any]:
+        return [record for record in store.written if isinstance(record, kind)]
+
+    async def scenario() -> None:
+        task = asyncio.create_task(watch.run())
+        # Two rounds' GPU readings, and usage read at least once.
+        await _until(lambda: len(written(GpuReading)) >= 4 and bool(written(UsageReading)))
+        task.cancel()
+
+    asyncio.run(scenario())
+    assert {reading.series for reading in written(UsageReading)} == {
+        SeriesRef("srv-1", InstanceSource.DOCKER, "vllm-llama")}
+    gpus = written(GpuReading)
+    assert [reading.index for reading in gpus[:4]] == [0, 1, 0, 1]
+    first = gpus[0]
+    assert (first.server_uid, first.utilization, first.memory_used, first.memory_total, first.temperature) == (
+        "srv-1", 94.0, 74100.0, 81559.0, 71.0)
 
 
 # --- The watch API, with the app's own watcher running
@@ -302,3 +360,18 @@ def test_watch_follows_server_changes(
     assert api.delete(f"{w}/servers/{server_id}").status_code == 204
     assert api.get(f"{w}/watch").json() == []
     assert api.get(f"{w}/servers/{server_id}/watch").status_code == 404
+
+
+def test_deleting_server_forgets_its_history(client: TestClient, api: TestClient, w: str, db: Db) -> None:
+    store = client.app.state.history = RecordingStore()
+    ids = [api.post(f"{w}/servers", json=SERVER_BODY | {"name": f"gpu-{n}"}).json()["id"] for n in range(3)]
+
+    async def uids(session: AsyncSession) -> dict[int, str]:
+        return {server_id: uid for server_id, uid in await session.execute(select(Server.id, Server.uid))}
+
+    uid = db(uids)
+    assert api.delete(f"{w}/servers/{ids[0]}").status_code == 204
+    assert store.forgotten == [uid[ids[0]]]
+    # Deleting the workspace forgets the two servers left in it.
+    assert api.delete(w).status_code == 204
+    assert sorted(store.forgotten[1:]) == sorted([uid[ids[1]], uid[ids[2]]])

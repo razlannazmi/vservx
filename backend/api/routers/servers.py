@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,6 +8,8 @@ from api.auth import CurrentUserDep, WorkspaceAccess, WorkspaceAccessDep, requir
 from api.config import get_settings
 from api.db.deps import SessionDep
 from api.enums import ServerKind, UserRole
+from api.history.audit import changed_fields, record_audit
+from api.history.deps import HistoryDep
 from api.models import Server, User
 from api.schemas import ServerCreate, ServerRead, ServerUpdate
 from api.schemas.connection import ConnectionTestResult, HostKeyAccept
@@ -36,6 +38,9 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/servers", tags=["servers"]
 
 # Stored credentials give shell access to the server, so only operators and the owner add or change them.
 _operator_only = [Depends(require_operator)]
+
+# What server.edit names when it changes; the request-lines switch has its own action.
+_EDITED_FIELDS = tuple(name for name in ServerUpdate.model_fields if name != "keep_request_logs")
 
 
 async def get_server_or_404(session: AsyncSession, access: WorkspaceAccess, server_id: int) -> Server:
@@ -78,7 +83,7 @@ async def list_servers(access: WorkspaceAccessDep, session: SessionDep) -> Seque
 
 @router.post("", response_model=ServerRead, status_code=status.HTTP_201_CREATED, dependencies=_operator_only)
 async def create_server(
-    data: ServerCreate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep
+    data: ServerCreate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep, request: Request
 ) -> Server:
     if data.kind is ServerKind.THIS_MACHINE:
         await _check_can_hold_this_machine(session, user, access.workspace.id)
@@ -89,6 +94,7 @@ async def create_server(
         raise _unprocessable(exc) from None
     session.add(server)
     await session.commit()
+    record_audit(request, "server.create", user=user, workspace=access.workspace, server=server, target=server.name)
     return server
 
 
@@ -134,7 +140,8 @@ async def test_saved_server(
 
 @router.post("/{server_id}/host-key/accept", response_model=ServerRead, dependencies=_operator_only)
 async def accept_server_host_key(
-    server_id: int, data: HostKeyAccept, access: WorkspaceAccessDep, session: SessionDep
+    server_id: int, data: HostKeyAccept, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep,
+    request: Request,
 ) -> Server:
     server = await get_server_or_404(session, access, server_id)
     if server.kind is ServerKind.THIS_MACHINE:
@@ -149,6 +156,8 @@ async def accept_server_host_key(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from None
     except ValueError as exc:
         raise _unprocessable(exc) from None
+    record_audit(request, "server.accept_host_key", user=user, workspace=access.workspace, server=server,
+                 target=server.name, detail={"fingerprint": data.fingerprint})
     return server
 
 
@@ -159,30 +168,46 @@ async def get_server(server_id: int, access: WorkspaceAccessDep, session: Sessio
 
 @router.patch("/{server_id}", response_model=ServerRead, dependencies=_operator_only)
 async def update_server(
-    server_id: int, data: ServerUpdate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep
+    server_id: int, data: ServerUpdate, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep,
+    history: HistoryDep, request: Request,
 ) -> Server:
     server = await get_server_or_404(session, access, server_id)
     kind = data.kind or server.kind
     if ServerKind.THIS_MACHINE in (kind, server.kind):
-        # Operators may rename this machine; anything else about it is for app admins.
-        if data.model_fields_set - {"name"}:
+        # Operators may rename this machine and switch its request lines; anything else about it is for app admins.
+        if data.model_fields_set - {"name", "keep_request_logs"}:
             _require_app_admin(user)
         if kind is ServerKind.THIS_MACHINE and server.kind is not ServerKind.THIS_MACHINE:
             await _check_can_hold_this_machine(session, user, access.workspace.id)
+    kept_requests = server.keep_request_logs
+    before = {name: getattr(server, name) for name in _EDITED_FIELDS}
     try:
         apply_server_update(server, data)
         await check_links(session, server)
     except ValueError as exc:
         raise _unprocessable(exc) from None
     await session.commit()
+    if fields := changed_fields(before, server):
+        record_audit(request, "server.edit", user=user, workspace=access.workspace, server=server,
+                     target=server.name, detail={"fields": fields})
+    if kept_requests != server.keep_request_logs:
+        record_audit(request, "server.request_lines", user=user, workspace=access.workspace, server=server,
+                     target=server.name, detail={"keep": server.keep_request_logs})
+    if kept_requests and not server.keep_request_logs:
+        # Switched off: the request lines already stored go too.
+        history.forget_request_lines(server.uid)
     return server
 
 
 @router.delete("/{server_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_operator_only)
-async def delete_server(server_id: int, access: WorkspaceAccessDep, session: SessionDep) -> None:
+async def delete_server(server_id: int, user: CurrentUserDep, access: WorkspaceAccessDep, session: SessionDep,
+                        history: HistoryDep, request: Request) -> None:
     server = await get_server_or_404(session, access, server_id)
     if behind := await count_servers_behind(session, server_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail=f"Server is the jump host for {behind} server(s)")
+    uid = server.uid
     await session.delete(server)
     await session.commit()
+    record_audit(request, "server.delete", user=user, workspace=access.workspace, server=server, target=server.name)
+    history.forget_server(uid)

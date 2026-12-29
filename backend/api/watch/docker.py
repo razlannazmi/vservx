@@ -83,6 +83,8 @@ def inspect_format(env_values: bool = True) -> str:
         '"network_mode":{{json .HostConfig.NetworkMode}},"ports":{{json .NetworkSettings.Ports}},'
         '"networks":{{json .NetworkSettings.Networks}},"device_requests":{{json .HostConfig.DeviceRequests}},'
         '"mounts":{{json .Mounts}},"host":{' + host + '},"compose":{' + compose + '},'
+        # The log driver's name only: its options can hold tokens.
+        '"log_driver":{{json .HostConfig.LogConfig.Type}},'
         '"env":[' + _env_template(".Config.Env", _KEPT_ORDER, env_values) + ']}'
     )
 
@@ -312,6 +314,7 @@ def parse_inspect(stdout: str, env_values_hidden: bool = False) -> list[Containe
             created_at=_time(row.get("created")),
             image_id=row.get("image_id") or "",
             launch=_launch(row, entries, env_values_hidden),
+            log_driver=row.get("log_driver") or "",
         ))
     return containers
 

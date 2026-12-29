@@ -67,6 +67,8 @@ class Container:
     # The launch settings snapshots are made from; None when Docker didn't send them.
     launch: RawLaunch | None = field(default=None, repr=False)
     source: InstanceSource = InstanceSource.DOCKER
+    # Docker's log driver (json-file, local, journald, none, …); empty when not read.
+    log_driver: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +116,12 @@ class HttpResponse:
 def instance_key(source: InstanceSource, name: str) -> str:
     """An instance's identity on its server, for in-memory dicts. Docker names can't hold ":", so no key collides."""
     return name if source is InstanceSource.DOCKER else f"{source}:{name}"
+
+
+def split_instance_key(key: str) -> tuple[InstanceSource, str]:
+    """The source and name an instance_key was made from."""
+    source, colon, name = key.partition(":")
+    return (InstanceSource(source), name) if colon else (InstanceSource.DOCKER, key)
 
 
 # GET a path on the instance with these headers.

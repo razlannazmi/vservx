@@ -2,12 +2,16 @@
   import { untrack } from "svelte";
   import { fly } from "svelte/transition";
   import { api, type ThresholdMetric, type ThresholdRead, type UsagePointRead, type WatchedInstanceRead } from "$lib/api/client";
-  import { missedReadings, shortNumber, thresholdState, type SeriesColor, type SeriesSpec } from "$lib/chart";
+  import { missedReadings, shortNumber, thresholdState, type Marker, type SeriesColor, type SeriesSpec } from "$lib/chart";
   import type { Dashboard } from "$lib/charts/dashboard.svelte";
   import PanelGrid from "$lib/components/charts/PanelGrid.svelte";
+  import InstanceLogs from "$lib/components/InstanceLogs.svelte";
   import StatPanel from "$lib/components/charts/StatPanel.svelte";
   import ThresholdDialog from "$lib/components/charts/ThresholdDialog.svelte";
   import TimeSeriesPanel from "$lib/components/charts/TimeSeriesPanel.svelte";
+  import { degradedNotice, history, isoTime, LONG_RANGE_POLL_MS, markerLabel, reachesBack } from "$lib/history.svelte";
+  import { MARKER_WINDOW_MS } from "$lib/logs";
+  import { every } from "$lib/poll";
   import { loadThresholds } from "$lib/thresholds";
   import { duration, easeOut } from "$lib/motion";
   import { instanceOrigin, TONE_DOT } from "$lib/servers";
@@ -24,6 +28,12 @@
   // The selected instance: what it runs, how long it's been in its state, and its usage as a stat row
   // and four panels over the dashboard's range, with its thresholds.
   // - Operators and the owner can set thresholds from a panel's menu; everyone sees them.
+  // - Within the in-memory window, the panels draw `points`, kept current by each poll.
+  // - A range reaching back further is fetched from the history store into `longPoints`: again when the
+  //   range or span changes, and every minute while live. Served from memory instead, it says so.
+  // - With a history store, the instance's state changes are markers on the panels. Clicking one opens
+  //   Logs, with the window around it.
+  // - `view` picks Charts or Logs; Logs is there whatever the instance's state, a crash's lines most of all.
   let {
     workspaceId,
     serverId,
@@ -31,6 +41,7 @@
     instance,
     operator,
     dashboard,
+    view = $bindable("charts"),
   }: {
     workspaceId: number;
     serverId: number;
@@ -38,9 +49,23 @@
     instance: WatchedInstanceRead;
     operator: boolean;
     dashboard: Dashboard;
+    view?: "charts" | "logs";
   } = $props();
 
+  const VIEWS = [
+    { value: "charts", label: "Charts" },
+    { value: "logs", label: "Logs" },
+  ] as const;
+
   let points = $state.raw<UsagePointRead[]>([]);
+  let longPoints = $state.raw<UsagePointRead[]>([]);
+  // When the long range was fetched up to, in ms since epoch, and whether memory answered instead.
+  let longEnd = $state(0);
+  let degraded = $state(false);
+  let markers = $state.raw<Marker[]>([]);
+  // Only the newest request of each kind is applied: an older answer arriving late is dropped.
+  let longAsked = 0;
+  let eventsAsked = 0;
   // Empty until they load, or when they can't be read: then nothing is drawn and no tile changes colour.
   let thresholds = $state.raw<ThresholdRead[]>([]);
   let editing = $state<ThresholdMetric | null>(null);
@@ -82,9 +107,16 @@
 
   // Each poll brings a new `instance` object; only a different source or name means a different selection.
   const key = $derived(instanceKey(instance));
+  const long = $derived(reachesBack(dashboard));
+  const shown = $derived(long ? longPoints : points);
 
   // The tiles' trends cover the range up to the newest reading, whatever span the panels are fixed on.
-  const recent = $derived(points.filter((point) => Date.parse(point.at) >= dashboard.end - dashboard.range * 60_000));
+  const recent = $derived.by(() => {
+    const last = points.at(-1);
+    if (!last) return [];
+    const from = Date.parse(last.at) - dashboard.range * 60_000;
+    return points.filter((point) => Date.parse(point.at) >= from);
+  });
   const tiles = $derived.by(() => {
     const usage = instance.usage;
     const tile = (
@@ -117,6 +149,9 @@
     const selected = key;
     untrack(() => {
       points = [];
+      longPoints = [];
+      markers = [];
+      degraded = false;
       void loadHistory(selected);
       thresholds = [];
       limitsFor = null;
@@ -145,10 +180,55 @@
     });
   });
 
-  // The panels' live window ends at the newest reading.
+  // The panels' live window ends at the newest reading, or where the long range was fetched up to.
   $effect(() => {
+    if (long && dashboard.span === null) {
+      dashboard.end = longEnd || Date.now();
+      return;
+    }
     const last = points.at(-1);
     dashboard.end = last ? Date.parse(last.at) : Date.now();
+  });
+
+  // The ranges offered reach as far back as the history store keeps.
+  $effect(() => {
+    dashboard.maxMinutes = history.maxRangeMinutes(dashboard.historyMinutes);
+  });
+
+  // A range reaching back past the in-memory window comes from the store.
+  $effect(() => {
+    if (!long) return;
+    const span = dashboard.span;
+    const range = dashboard.range;
+    const selected = key;
+    return untrack(() => {
+      if (span) {
+        void loadLong(selected, span.from, span.to);
+        return;
+      }
+      return every(LONG_RANGE_POLL_MS, () => {
+        const to = Date.now();
+        return loadLong(selected, to - range * 60_000, to);
+      });
+    });
+  });
+
+  // State changes in what's shown, while there's a store to keep them.
+  $effect(() => {
+    if (!history.persistent) return;
+    const span = dashboard.span;
+    const range = dashboard.range;
+    const selected = key;
+    return untrack(() => {
+      if (span) {
+        void loadEvents(selected, span.from, span.to);
+        return;
+      }
+      return every(LONG_RANGE_POLL_MS, () => {
+        const to = Date.now();
+        return loadEvents(selected, to - range * 60_000, to);
+      });
+    });
   });
 
   async function loadHistory(selected: string) {
@@ -164,12 +244,45 @@
     points = [...data.points, ...points.filter((each) => Date.parse(each.at) > after)].slice(-cap);
   }
 
+  async function loadLong(selected: string, from: number, to: number) {
+    const asked = ++longAsked;
+    const { data } = await api.GET("/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/history", {
+      params: {
+        path: { workspace_id: workspaceId, server_id: serverId, name: instance.name },
+        query: { source: instance.source, from: isoTime(from), to: isoTime(to) },
+      },
+    });
+    if (!data || selected !== key || asked !== longAsked) return;
+    longPoints = data.points;
+    longEnd = to;
+    degraded = data.degraded;
+  }
+
+  async function loadEvents(selected: string, from: number, to: number) {
+    const asked = ++eventsAsked;
+    const { data } = await api.GET("/api/workspaces/{workspace_id}/servers/{server_id}/events", {
+      params: {
+        path: { workspace_id: workspaceId, server_id: serverId },
+        query: { from: isoTime(from), to: isoTime(to), source: instance.source, name: instance.name },
+      },
+    });
+    if (selected !== key || asked !== eventsAsked) return;
+    // No markers while the store can't answer.
+    markers = (data ?? []).map((change) => ({ at: Date.parse(change.at), label: markerLabel(change) }));
+  }
+
   async function loadLimits(selected: string) {
     limitsFor = selected;
     const loaded = await loadThresholds(workspaceId, serverId, instance.source, instance.name);
     if (selected !== key) return;
     if (loaded) thresholds = loaded;
     else limitsFor = null;
+  }
+
+  // A marker's moment, in Logs.
+  function openLogs(at: number) {
+    dashboard.span = { from: at - MARKER_WINDOW_MS, to: at + MARKER_WINDOW_MS, by: "zoom" };
+    view = "logs";
   }
 
   function saved(read: ThresholdRead) {
@@ -199,7 +312,24 @@
       <span>{instance.framework === "vllm" ? "vLLM" : instance.framework} <span class="font-mono">{instance.version ?? "—"}</span></span>
     </p>
 
-    {#if instance.state === "ready"}
+    <div role="group" aria-label="View" class="inline-flex rounded-md border text-xs">
+      {#each VIEWS as each (each.value)}
+        {@const checked = view === each.value}
+        <button
+          type="button"
+          aria-pressed={checked}
+          class="px-2.5 py-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset
+                 {checked ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}"
+          onclick={() => (view = each.value)}
+        >
+          {each.label}
+        </button>
+      {/each}
+    </div>
+
+    {#if view === "logs"}
+      <InstanceLogs {workspaceId} {serverId} {instance} {dashboard} />
+    {:else if instance.state === "ready"}
       <!-- Five across once there's room, otherwise three then two. -->
       <div class="@container">
         <div class="grid grid-cols-3 gap-1.5 @min-[36rem]:grid-cols-5 @min-[36rem]:gap-2">
@@ -208,11 +338,19 @@
           {/each}
         </div>
       </div>
+      {#if long && degraded}
+        <p class="flex items-center gap-2 rounded-md border border-warn-border bg-warn-bg px-3 py-1.5 text-xs">
+          <span class="size-2 shrink-0 rounded-full bg-status-warn" aria-hidden="true"></span>
+          {degradedNotice(dashboard.historyMinutes)}
+        </p>
+      {/if}
       <PanelGrid>
         <TimeSeriesPanel
           title="Requests"
           unit="req"
-          {points}
+          points={shown}
+          {markers}
+          onmarker={openLogs}
           series={REQUESTS}
           format={whole}
           tick={requestTick}
@@ -223,7 +361,9 @@
         <TimeSeriesPanel
           title="KV cache used"
           unit="%"
-          {points}
+          points={shown}
+          {markers}
+          onmarker={openLogs}
           series={KV_CACHE}
           format={percent}
           max={100}
@@ -234,7 +374,9 @@
         <TimeSeriesPanel
           title="Tokens per second"
           unit="tok/s"
-          {points}
+          points={shown}
+          {markers}
+          onmarker={openLogs}
           series={TOKENS}
           format={whole}
           tick={(value) => `${shortNumber(value)} tok/s`}
@@ -243,7 +385,9 @@
         <TimeSeriesPanel
           title="Time to first token"
           unit="s"
-          {points}
+          points={shown}
+          {markers}
+          onmarker={openLogs}
           series={TTFT}
           format={formatSeconds}
           threshold={limits("ttft_seconds")}

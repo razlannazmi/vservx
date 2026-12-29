@@ -46,6 +46,19 @@ export type SnapshotPageRead = Schemas["SnapshotPageRead"];
 export type SnapshotDetailRead = Schemas["SnapshotDetailRead"];
 export type SnapshotCompareRead = Schemas["SnapshotCompareRead"];
 export type CheckKeyRead = Schemas["CheckKeyRead"];
+export type HistoryStatusRead = Schemas["HistoryStatusRead"];
+export type HistoryDatabaseRead = Schemas["HistoryDatabaseRead"];
+export type StoreState = Schemas["StoreState"];
+export type GpuHistoryRead = Schemas["GpuHistoryRead"];
+export type GpuSeriesRead = Schemas["GpuSeriesRead"];
+export type GpuPointRead = Schemas["GpuPointRead"];
+export type StateChangeRead = Schemas["StateChangeRead"];
+export type LogPageRead = Schemas["LogPageRead"];
+export type LogLineRead = Schemas["LogLineRead"];
+export type AuditEntryRead = Schemas["AuditEntryRead"];
+export type AuditPageRead = Schemas["AuditPageRead"];
+export type AppLogEntryRead = Schemas["AppLogEntryRead"];
+export type AppLogPageRead = Schemas["AppLogPageRead"];
 
 const listeners = new Set<(signal: ApiSignal) => void>();
 

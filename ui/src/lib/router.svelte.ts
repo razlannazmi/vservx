@@ -7,10 +7,12 @@ export type Route =
   | { name: "sign-up" }
   | { name: "home" }
   | { name: "servers"; workspaceSlug: string; serverId: number | null; instance: InstanceRef | null }
-  | { name: "keys" | "members" | "settings"; workspaceSlug: string }
+  | { name: "keys" | "members" | "settings" | "activity"; workspaceSlug: string }
   | { name: "admin-accounts" }
   | { name: "admin-workspaces" }
   | { name: "admin-database" }
+  | { name: "admin-audit" }
+  | { name: "admin-logs" }
   | { name: "account" }
   | { name: "not-found" };
 
@@ -22,10 +24,12 @@ const FIXED: Record<string, Route> = {
   "/admin/accounts": { name: "admin-accounts" },
   "/admin/workspaces": { name: "admin-workspaces" },
   "/admin/database": { name: "admin-database" },
+  "/admin/audit": { name: "admin-audit" },
+  "/admin/logs": { name: "admin-logs" },
   "/account": { name: "account" },
 };
 
-const WORKSPACE_PAGES = new Set(["keys", "members", "settings"]);
+const WORKSPACE_PAGES = new Set(["keys", "members", "settings", "activity"]);
 
 function id(text: string): number | null {
   return /^[1-9]\d*$/.test(text) ? Number(text) : null;
@@ -79,7 +83,7 @@ export function matchRoute(address: string): Route {
   }
   if (sub !== undefined) return { name: "not-found" };
   if (server === undefined && WORKSPACE_PAGES.has(page)) {
-    return { name: page as "keys" | "members" | "settings", workspaceSlug };
+    return { name: page as "keys" | "members" | "settings" | "activity", workspaceSlug };
   }
   return { name: "not-found" };
 }
@@ -94,6 +98,7 @@ export function pathFor(route: Route): string {
     case "keys":
     case "members":
     case "settings":
+    case "activity":
       return `/workspaces/${route.workspaceSlug}/${route.name}`;
     case "home":
       return "/";
@@ -105,6 +110,10 @@ export function pathFor(route: Route): string {
       return "/admin/workspaces";
     case "admin-database":
       return "/admin/database";
+    case "admin-audit":
+      return "/admin/audit";
+    case "admin-logs":
+      return "/admin/logs";
     default:
       return `/${route.name}`;
   }

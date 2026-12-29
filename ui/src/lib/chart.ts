@@ -3,13 +3,13 @@
 
 import type { ThresholdMetric, UsagePointRead } from "$lib/api/client";
 
-/** Range choices, in minutes; only those the history window covers are offered. */
-export const RANGE_PRESETS = [5, 15, 30, 60, 180, 360, 720, 1440];
+/** Range choices, in minutes, up to 30 days; only those the history covers are offered. */
+export const RANGE_PRESETS = [5, 15, 30, 60, 180, 360, 720, 1440, 10080, 43200];
 
-/** The presets the history window covers, then the window itself when it isn't a preset, so all of it can be shown. */
-export function rangeOptions(historyMinutes: number): number[] {
-  const fitting = RANGE_PRESETS.filter((minutes) => minutes <= historyMinutes);
-  return fitting.includes(historyMinutes) ? fitting : [...fitting, historyMinutes];
+/** The presets the history covers, then all of it when that isn't a preset, so all of it can be shown. */
+export function rangeOptions(maxMinutes: number): number[] {
+  const fitting = RANGE_PRESETS.filter((minutes) => minutes <= maxMinutes);
+  return fitting.includes(maxMinutes) ? fitting : [...fitting, maxMinutes];
 }
 
 export type Stats = { last: number | null; min: number | null; max: number | null; mean: number | null };
@@ -41,19 +41,22 @@ export type SeriesColor = 1 | 2 | 3 | 4 | 5;
 
 /** One line on a panel: its legend name, colour, how to read it from a reading, and the threshold
  * metric it carries, if any. */
-export type SeriesSpec = {
+export type SeriesSpec<P = UsagePointRead> = {
   key: string;
   label: string;
   color: SeriesColor;
-  value: (point: UsagePointRead) => number | null;
+  value: (point: P) => number | null;
   metric?: ThresholdMetric;
 };
+
+/** A moment marked on a panel, such as a state change: ms since epoch, and what the tooltip says. */
+export type Marker = { at: number; label: string };
 
 /** uPlot's data: times in seconds, then one array of values per series. */
 export type Columns = [number[], ...(number | null)[][]];
 
 /** The readings from `from` to `to` (ms since epoch, both included), as uPlot columns. */
-export function toColumns(points: UsagePointRead[], series: SeriesSpec[], from: number, to: number): Columns {
+export function toColumns<P extends { at: string }>(points: P[], series: SeriesSpec<P>[], from: number, to: number): Columns {
   const shown = points.filter((point) => {
     const at = Date.parse(point.at);
     return at >= from && at <= to;

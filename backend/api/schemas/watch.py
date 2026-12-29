@@ -49,6 +49,8 @@ class WatchedInstanceRead(BaseModel):
     running_trend: list[float | None]
     # When its latest snapshot was a recreation or change; None when it's first seen (or unknown).
     changed_at: datetime | None = None
+    # Why its output can't be kept, such as a Docker log driver that keeps logs elsewhere.
+    log_message: str | None = None
 
 
 class RemovedInstanceRead(BaseModel):
@@ -103,6 +105,8 @@ class ServerWatchRead(BaseModel):
     usage_interval_seconds: float
     # How far back each instance's running_trend goes when full, from the history_minutes setting.
     history_minutes: float
+    # Why system services' output can't be kept, such as journal permissions.
+    log_message: str | None = None
 
 
 class WatchSummaryRead(BaseModel):
@@ -165,4 +169,8 @@ class InstanceHistoryRead(BaseModel):
     interval_seconds: float
     # How far back the history goes when full, from the history_minutes setting.
     history_minutes: float
+    # Seconds each point covers: the usage interval, or wider for a long range.
+    resolution_seconds: float
+    # Served from memory because the history store couldn't answer.
+    degraded: bool
     points: list[UsagePointRead]

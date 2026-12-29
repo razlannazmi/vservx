@@ -32,7 +32,7 @@ def in_container(root: Path = Path("/")) -> bool:
 
 def container_hints(root: Path = Path("/")) -> dict[str, str]:
     """For each part of the host that vservx can't see from inside its container, what to change.
-    Empty outside a container. Keys: docker, systemd, pid, gpus."""
+    Empty outside a container. Keys: docker, systemd, pid, gpus, journal."""
     if not in_container(root):
         return {}
     hints = {}
@@ -48,6 +48,9 @@ def container_hints(root: Path = Path("/")) -> dict[str, str]:
     if init not in ("systemd", "init"):
         hints["pid"] = ("vservx runs in a container without the host's PID namespace (pid: host), "
                         "so GPUs can't be matched to systemd services.")
+    if not (root / "var/log/journal").exists() and not (root / "run/log/journal").exists():
+        hints["journal"] = ("vservx runs in a container without the host's journal mounts (/var/log/journal, "
+                            "/run/log/journal, /etc/machine-id), so systemd services' output can't be read.")
     if shutil.which("nvidia-smi") is None:
         hints["gpus"] = "vservx runs in a container without GPUs: start it with the NVIDIA runtime to see them."
     return hints

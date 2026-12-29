@@ -1,17 +1,41 @@
 """Shared test constants, helpers and fakes. Fixtures live in conftest.py."""
 
 import asyncio
+import inspect
 import json
 import shlex
 import threading
 import time
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import replace
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import asyncssh
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from api.config import Settings
+from api.enums import StoreState
+from api.history.memory import MemoryStore
+from api.history.types import (
+    AppLogPage,
+    AppLogQuery,
+    AuditPage,
+    AuditQuery,
+    GpuHistory,
+    LogPage,
+    LogQuery,
+    Record,
+    Retention,
+    ResumePoint,
+    SeriesRef,
+    Span,
+    StateChange,
+    StoreStatus,
+    UsageSeries,
+)
 
 ADMIN = {"email": "admin@example.com", "password": "admin-password"}
 USER_PASSWORD = "user-password"
@@ -52,7 +76,8 @@ def create_saved_key(
 # loop of each asyncio.run() or TestClient request that connects to it.
 
 # (command, stdin) -> (stdout, stderr, exit status)
-Commands = Callable[[str, str], tuple[str, str, int]]
+# An answer, or one that arrives later (a slow command), as (stdout, stderr, exit status).
+Commands = Callable[[str, str], tuple[str, str, int] | Awaitable[tuple[str, str, int]]]
 
 
 class BackgroundLoop:
@@ -136,7 +161,8 @@ class FakeSSHD:
         command = process.command or ""
         # Only these commands are given anything on stdin; waiting for EOF on others would hang.
         stdin = await process.stdin.read() if command.startswith("sudo -S") or "-H @-" in command else ""
-        stdout, stderr, status = self.commands(command, stdin)
+        answer = self.commands(command, stdin)
+        stdout, stderr, status = await answer if inspect.isawaitable(answer) else answer
         process.stdout.write(stdout)
         process.stderr.write(stderr)
         process.exit(status)
@@ -200,10 +226,14 @@ DEFAULT_HOST = {
 _LLAMA_ARGS = ["serve", "meta-llama/Llama-3.1-8B-Instruct", "--port", "8001", "--max-model-len", "32768"]
 
 
+# The vllm-llama container's ID in inspect_line.
+CONTAINER_ID = "4ab1e07c9d10" + "0" * 52
+
+
 def inspect_line(**fields: object) -> str:
     """One line of `docker inspect --format INSPECT_FORMAT`; fields override the vllm-llama defaults."""
     line = {
-        "id": "4ab1e07c9d10" + "0" * 52, "created": "2026-11-07T14:32:00.500000123Z", "image_id": "sha256:" + "b" * 64,
+        "id": CONTAINER_ID, "created": "2026-11-07T14:32:00.500000123Z", "image_id": "sha256:" + "b" * 64,
         "name": "/vllm-llama", "image": "vllm/vllm-openai:v0.11.0", "path": "vllm",
         "args": _LLAMA_ARGS, "entrypoint": ["vllm"], "cmd": _LLAMA_ARGS,
         "state": _state(), "restart_count": 0, "network_mode": "bridge",
@@ -366,6 +396,11 @@ def watched_server(api: TestClient, w: str, host: FakeSSHD) -> int:
     return server_id
 
 
+async def _later(seconds: float, answer: tuple[str, str, int]) -> tuple[str, str, int]:
+    await asyncio.sleep(seconds)
+    return answer
+
+
 class DockerHost:
     """Answers like a GPU server where docker needs sudo with a password: one vLLM container on
     the host network (its port is `vllm`'s, so port forwards reach it), plus nginx. Tests change
@@ -383,6 +418,11 @@ class DockerHost:
         # `docker inspect --type image` fails this many more times; and how often it was asked.
         self.image_failures = 0
         self.image_inspects = 0
+        # What `docker logs` prints (whole lines, timestamps first), whatever its --since; how often it was
+        # asked, and how many seconds it takes to answer.
+        self.logs: list[str] = []
+        self.log_reads = 0
+        self.logs_delay = 0.0
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -397,7 +437,11 @@ class DockerHost:
         args = ["serve", MODEL, "--port", str(self._vllm.port), *extra_args]
         self.inspect = self._inspect_line(id=container_id, args=args, cmd=args)
 
-    def __call__(self, command: str, stdin: str) -> tuple[str, str, int]:
+    def exit(self, container_id: str, code: int) -> None:
+        """The container stopped with this exit code, without being restarted."""
+        self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
+
+    def __call__(self, command: str, stdin: str) -> tuple[str, str, int] | Awaitable[tuple[str, str, int]]:
         if command == "hostname":
             return "gpu-7\n", "", 0
         if command.startswith("docker "):
@@ -420,6 +464,10 @@ class DockerHost:
                 return image_line() + "\n", "", 0
             if args.startswith("inspect "):
                 return self.inspect, "", 0
+            if args.startswith("logs "):
+                self.log_reads += 1
+                printed = "".join(line + "\n" for line in self.logs), "", 0
+                return _later(self.logs_delay, printed) if self.logs_delay else printed
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127
@@ -512,3 +560,69 @@ class SystemdHost:
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127
+
+
+# --- A history store for tests.
+
+
+class RecordingStore(MemoryStore):
+    """A persistent-looking store that keeps what it's given.
+
+    - `written`, `forgotten` and `forgotten_request_lines` hold every write and forget, in order.
+    - `queries` holds every span or query passed to a read.
+    - Reads of events, logs, audit and app logs answer empty instead of raising.
+    - `resume` returns `resume_point`, which tests can set.
+    """
+
+    persistent = True
+
+    def __init__(self, resume_point: ResumePoint | None = None) -> None:
+        settings = Settings(_env_file=None)
+        super().__init__(timedelta(minutes=settings.history_minutes), settings.usage_interval_seconds,
+                         Retention.from_settings(settings))
+        self.resume_point = resume_point or ResumePoint(None, {}, {})
+        self.written: list[Record] = []
+        self.forgotten: list[str] = []
+        self.forgotten_request_lines: list[str] = []
+        self.queries: list[object] = []
+
+    def status(self) -> StoreStatus:
+        return replace(super().status(), persistent=True, state=StoreState.OK)
+
+    def write(self, record: Record) -> None:
+        self.written.append(record)
+        super().write(record)
+
+    def forget_server(self, server_uid: str) -> None:
+        self.forgotten.append(server_uid)
+        super().forget_server(server_uid)
+
+    def forget_request_lines(self, server_uid: str) -> None:
+        self.forgotten_request_lines.append(server_uid)
+
+    async def usage(self, series: SeriesRef, span: Span, max_points: int) -> UsageSeries:
+        self.queries.append(span)
+        return await super().usage(series, span, max_points)
+
+    async def gpus(self, server_uid: str, span: Span, max_points: int) -> GpuHistory:
+        self.queries.append(span)
+        return await super().gpus(server_uid, span, max_points)
+
+    async def events(self, server_uid: str, span: Span, series: SeriesRef | None) -> list[StateChange]:
+        self.queries.append(span)
+        return []
+
+    async def logs(self, series: SeriesRef, query: LogQuery) -> LogPage:
+        self.queries.append(query)
+        return LogPage([], None)
+
+    async def audit(self, query: AuditQuery) -> AuditPage:
+        self.queries.append(query)
+        return AuditPage([], None)
+
+    async def app_logs(self, query: AppLogQuery) -> AppLogPage:
+        self.queries.append(query)
+        return AppLogPage([], None)
+
+    async def resume(self, server_uid: str) -> ResumePoint:
+        return self.resume_point
