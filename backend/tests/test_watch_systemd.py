@@ -21,13 +21,18 @@ def _ready(view):
     return bool(view["instances"]) and all(i["state"] == "ready" for i in view["instances"])
 
 
+def _ready_with_gpus(view):
+    # A round reads the GPUs after the instances.
+    return _ready(view) and view["gpus"] is not None
+
+
 def _vllm(port, name="vllm.service", **fields):
     return show_block(name, f"/opt/venv/bin/vllm serve {MODEL} --port {port}", **fields)
 
 
 def test_systemd_service_is_watched(watching, client, api, w, sshd, fake_vllm):
     _, get_view = _watch(api, w, sshd, SystemdHost(fake_vllm))
-    view = wait_for(get_view, lambda v: v["instances"] and v["instances"][0]["state"] == "ready")
+    view = wait_for(get_view, _ready_with_gpus)
     inst = view["instances"][0]
     assert (inst["source"], inst["name"], inst["model"], inst["version"]) == (
         "systemd", "vllm-llama.service", MODEL, "0.11.0")
@@ -56,7 +61,7 @@ def test_wrapper_unit_counts_only_when_it_runs_vllm(watching, client, api, w, ss
     }
     host.compute_apps = "4101, GPU-bbb\n"
     _, get_view = _watch(api, w, sshd, host)
-    view = wait_for(get_view, _ready)
+    view = wait_for(get_view, _ready_with_gpus)
     [inst] = view["instances"]
     assert (inst["name"], inst["port"], inst["gpus"]) == ("vllm-wrap.service", fake_vllm.port, ["GPU-bbb"])
     assert [g["instances"] for g in view["gpus"]] == [[], ["vllm-wrap.service"]]

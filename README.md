@@ -268,11 +268,16 @@ From `backend/`:
 
 ```bash
 pytest
+ruff check
 ```
 
 Tests use a temporary data directory and never touch your real database.
 
+The history store's PostgreSQL tests are skipped unless `VSERVX_TEST_HISTORY_URL` names a PostgreSQL server the tests may create databases on.
+
 From `ui/`, `npm test` runs the unit tests and `npm run check` type-checks the app.
+
+To check the builds, run `npm run build` from `ui/` and `docker build .` from the repo root. The workflow in `.github/workflows/ci.yml` runs all of these on GitHub, but only when started by hand from the Actions tab.
 
 ### Configuration
 
