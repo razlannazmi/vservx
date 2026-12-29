@@ -214,6 +214,17 @@ async def _side_by_side(calls: list[Callable[[], Awaitable[None]]]) -> None:
         raise failed.exceptions[0] from None
 
 
+def raise_lost_cancel() -> None:
+    """End the current task if it was cancelled but goes on running. For loops that run until cancelled.
+
+    On Python 3.11, asyncio.wait_for drops a cancel that lands just as its call ends, for example when
+    the SSH connection closes at that moment. asyncssh uses wait_for as well.
+    """
+    task = asyncio.current_task()
+    if task is not None and task.cancelling():
+        raise asyncio.CancelledError
+
+
 def usage_read(point: UsagePoint) -> UsagePointRead:
     return UsagePointRead(at=point.at, running=point.running, waiting=point.waiting,
                           kv_cache_percent=point.kv_cache_percent, tokens_in_per_s=point.tokens_in_per_s,
@@ -317,6 +328,7 @@ class ServerWatch:
         await asyncio.sleep(random.uniform(0, self._settings.usage_interval_seconds))
         wait = RECONNECT_FIRST
         while True:
+            raise_lost_cancel()
             async with AsyncExitStack() as stack:
                 shell = await self._connect(stack)
                 if shell is not None:
@@ -325,6 +337,7 @@ class ServerWatch:
                     continue
             if self.stopped_at is not None:
                 return
+            raise_lost_cancel()
             await asyncio.sleep(wait)
             wait = min(wait * 2, RECONNECT_MAX)
 
@@ -377,6 +390,7 @@ class ServerWatch:
     async def _rounds(self, shell: ServerShell) -> None:
         loop = asyncio.get_running_loop()
         while True:
+            raise_lost_cancel()
             started = loop.time()
             try:
                 async with self._limiter:

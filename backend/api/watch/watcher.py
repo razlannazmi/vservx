@@ -19,7 +19,7 @@ from api.service.servers import MAX_JUMP_HOSTS
 from api.snapshots.recorder import SnapshotRecorder
 from api.watch import local
 from api.watch.frameworks import instance_key
-from api.watch.server import ServerWatch, WatchConfig
+from api.watch.server import ServerWatch, WatchConfig, raise_lost_cancel
 from api.watch.usage import UsageHistory
 
 logger = logging.getLogger(__name__)
@@ -106,6 +106,7 @@ class Watcher:
                 await asyncio.wait_for(self._wake.wait(), self._settings.discovery_interval_seconds)
             except TimeoutError:
                 pass
+            raise_lost_cancel()
             self._wake.clear()
             try:
                 await self._sync()

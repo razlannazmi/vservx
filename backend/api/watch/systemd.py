@@ -374,7 +374,7 @@ def _mask_exec(prefix: str, flags: str, command: str) -> str:
     masked = mask_args(words)
     out = [
         token if new == word else (shlex.quote(new) if any(c.isspace() for c in new) else new)
-        for token, word, new in zip(raw, words, masked)
+        for token, word, new in zip(raw, words, masked, strict=False)
     ]
     return prefix + flags + " ".join(out)
 

@@ -85,7 +85,7 @@ async def check_server_connection(session: AsyncSession, server: Server, timeout
     pairs = await build_hops(session, server)
     report = await run_connection_test([hop for _, hop in pairs], timeout)
     hops = []
-    for (stored, _), outcome in zip(pairs, report.hops):
+    for (stored, _), outcome in zip(pairs, report.hops, strict=False):
         if stored.id is not None and outcome.ok and stored.host_key is None and outcome.host_key:
             stored.host_key = outcome.host_key
             stored.host_key_recorded_at = utcnow()

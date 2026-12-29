@@ -242,6 +242,33 @@ def test_unreachable_keeps_last_known(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
     assert view.since is not None and [i.name for i in view.instances] == ["vllm-llama"]
 
 
+@pytest.mark.parametrize("step", ["_connect", "_round"])
+def test_lost_cancel_still_ends_watch(sshd: Sshd, monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    watch = _watch(sshd(password="ssh-pw"))
+    reached = asyncio.Event()
+
+    async def lose_cancel(_: Any) -> None:
+        # Loses the first cancel, as asyncio.wait_for does on Python 3.11 when its call ends just as
+        # the cancel lands.
+        first = not reached.is_set()
+        reached.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            if not first:
+                raise
+
+    async def scenario() -> bool:
+        task = asyncio.create_task(watch.run())
+        await asyncio.wait_for(reached.wait(), 10)
+        task.cancel()
+        await asyncio.wait({task}, timeout=2)
+        return task.cancelled()
+
+    monkeypatch.setattr(watch, step, lose_cancel)
+    assert asyncio.run(scenario())
+
+
 def test_changed_host_key_stops_watching(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
     host = sshd(password="ssh-pw", commands=docker_host(fake_vllm, sudo_password="ssh-pw"))
     watch = _watch(host, host_key=public_line(make_key()[1]))
