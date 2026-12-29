@@ -1,8 +1,11 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import exists, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.auth import CurrentUserDep, revoke_tokens
+from api.auth import CurrentUserDep, find_user, revoke_tokens
 from api.auth.deps import clear_session_cookie, set_session_cookie
 from api.auth.limits import SignInLimitsDep, client_ip
 from api.auth.password import hash_password, verify_password
@@ -10,6 +13,7 @@ from api.auth.tokens import create_access_token
 from api.config import get_settings
 from api.db.deps import SessionDep
 from api.enums import UserRole
+from api.history.audit import UNKNOWN_ACCOUNT, record_audit
 from api.models import User
 from api.schemas import LoginRequest, TokenResponse, UserRead
 from api.schemas.account import PasswordChange, ProfileUpdate, SignupRequest
@@ -31,6 +35,14 @@ def _sign_in(user: User, request: Request, response: Response) -> TokenResponse:
     return TokenResponse(access_token=token, expires_in=expires_in)
 
 
+async def _refused(request: Request, session: AsyncSession, email: str, *, detached: bool, result: str,
+                   detail: dict[str, Any] | None = None) -> None:
+    """Audit a refused sign-in. The email is kept only when it belongs to an account."""
+    account = await find_user(session, User.email == email, detached=detached)
+    record_audit(request, "account.sign_in", user=account, result=result,
+                 target=None if account else UNKNOWN_ACCOUNT, detail=detail)
+
+
 @router.post("/login", response_model=TokenResponse)
 async def login(
     data: LoginRequest, request: Request, response: Response, session: SessionDep, gate: DatabaseGateDep,
@@ -39,13 +51,17 @@ async def login(
     ip = client_ip(request)
     limits.attempt_sign_in(ip, data.email)
     password = data.password.get_secret_value()
+    detached = not gate.ready
     try:
-        user = await authenticate(session, data.email, password, detached=not gate.ready)
-    except AccountBlocked:
+        user = await authenticate(session, data.email, password, detached=detached)
+    except AccountBlocked as exc:
         # The right password for a pending or disabled account: not a guess.
         limits.sign_in_worked(ip, data.email)
+        await _refused(request, session, data.email, detached=detached, result="blocked",
+                       detail={"reason": exc.code})
         raise
     if user is None:
+        await _refused(request, session, data.email, detached=detached, result="failed")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -55,7 +71,9 @@ async def login(
     # While an upgrade waits, only admins (who can run it) get in; nobody else could do anything.
     if not gate.ready and user.role is not UserRole.ADMIN:
         assert gate.status is not None
+        record_audit(request, "account.sign_in", user=user, result="blocked", detail={"reason": "database_upgrade"})
         raise DatabaseNotReady(gate.status.state)
+    record_audit(request, "account.sign_in", user=user)
     return _sign_in(user, request, response)
 
 
@@ -71,6 +89,7 @@ async def logout_everywhere(user: CurrentUserDep, request: Request, response: Re
     For a token that may have been copied: logging out only forgets this browser's cookie."""
     revoke_tokens(user)
     await session.commit()
+    record_audit(request, "account.sign_out_everywhere", user=user)
     clear_session_cookie(response, request)
 
 
@@ -85,8 +104,10 @@ async def sign_up(data: SignupRequest, request: Request, session: SessionDep, li
     if await session.scalar(select(exists().where(User.email == data.email))):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="That email is already registered")
     password_hash = await run_in_threadpool(hash_password, data.password.get_secret_value())
-    session.add(User(name=data.name, email=data.email, password_hash=password_hash, role=UserRole.MEMBER))
+    account = User(name=data.name, email=data.email, password_hash=password_hash, role=UserRole.MEMBER)
+    session.add(account)
     await session.commit()
+    record_audit(request, "account.sign_up", user=account)
     return {"detail": "An admin needs to approve your account before you can sign in."}
 
 
@@ -112,4 +133,5 @@ async def change_my_password(
     user.password_hash = await run_in_threadpool(hash_password, data.new_password.get_secret_value())
     revoke_tokens(user)
     await session.commit()
+    record_audit(request, "account.password_change", user=user)
     return _sign_in(user, request, response)

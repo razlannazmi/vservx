@@ -29,6 +29,12 @@
   const store = $derived(history.status);
   const schema = $derived(info?.history ?? null);
 
+  // "3 usage, 1 model logs", or "none".
+  function droppedText(dropped: Record<string, number> | null | undefined): string {
+    const kinds = Object.entries(dropped ?? {}).filter(([, count]) => count > 0);
+    return kinds.length === 0 ? "none" : kinds.map(([kind, count]) => `${count} ${kind.replace("_", " ")}`).join(", ");
+  }
+
   onMount(() => {
     void load();
   });
@@ -108,6 +114,14 @@
               {store.retention_days.raw} days in full, {store.retention_days.minute} days by the minute,
               {store.retention_days.hour} days by the hour
             </dd>
+            <dt class="text-muted-foreground">Waiting to write</dt>
+            <dd>{store.queued ?? 0} records</dd>
+            <dt class="text-muted-foreground">Dropped</dt>
+            <dd>{droppedText(store.dropped)}</dd>
+            <dt class="text-muted-foreground">Last write</dt>
+            <dd>{store.last_write_at ? localDateTime(store.last_write_at) : "none yet"}</dd>
+            <dt class="text-muted-foreground">Last error</dt>
+            <dd class={store.last_error ? "font-mono text-xs break-all" : "text-muted-foreground"}>{store.last_error ?? "none"}</dd>
           </dl>
           {#if schema?.state === "upgrade_required"}
             <div class="space-y-3 rounded-xl border p-5 text-sm">

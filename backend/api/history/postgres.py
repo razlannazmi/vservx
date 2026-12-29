@@ -136,10 +136,10 @@ class PostgresStore:
         return await self._read(lambda: self._reader.logs(series, query))
 
     async def audit(self, query: AuditQuery) -> AuditPage:
-        raise HistoryUnavailable
+        return await self._read(lambda: self._reader.audit(query))
 
     async def app_logs(self, query: AppLogQuery) -> AppLogPage:
-        raise HistoryUnavailable
+        return await self._read(lambda: self._reader.app_logs(query))
 
     async def resume(self, server_uid: str) -> ResumePoint:
         return await self._read(lambda: self._reader.resume(server_uid))

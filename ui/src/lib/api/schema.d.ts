@@ -304,6 +304,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit
+         * @description Every workspace's audit, and everything done outside one. `user` is an account id.
+         */
+        get: operations["get_audit_api_admin_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get App Logs
+         * @description vservx's own log. `level` is the lowest to include; `logger` includes the loggers below it; `q` searches
+         *     messages and tracebacks, ignoring case.
+         */
+        get: operations["get_app_logs_api_admin_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/this-machine": {
         parameters: {
             query?: never;
@@ -894,6 +935,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Workspace Audit
+         * @description The workspace's own audit, for its owner: always this workspace's entries, whatever else is asked.
+         */
+        get: operations["workspace_audit_api_workspaces__workspace_id__audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -956,6 +1017,32 @@ export interface components {
             /** Member Count */
             member_count: number;
         };
+        /** AppLogEntryRead */
+        AppLogEntryRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Level */
+            level: string;
+            /** Logger */
+            logger: string;
+            /** Message */
+            message: string;
+            /** Exception */
+            exception: string | null;
+        };
+        /**
+         * AppLogPageRead
+         * @description vservx's own log, newest first.
+         */
+        AppLogPageRead: {
+            /** Entries */
+            entries: components["schemas"]["AppLogEntryRead"][];
+            /** Next Before */
+            next_before: string | null;
+        };
         /** AppSettingsRead */
         AppSettingsRead: {
             /** Signup Open */
@@ -965,6 +1052,50 @@ export interface components {
         AppSettingsUpdate: {
             /** Signup Open */
             signup_open: boolean;
+        };
+        /** AuditEntryRead */
+        AuditEntryRead: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Action */
+            action: string;
+            /** Result */
+            result: string;
+            /** User Uid */
+            user_uid: string | null;
+            /** User Name */
+            user_name: string | null;
+            /** User Email */
+            user_email: string | null;
+            /** Workspace Uid */
+            workspace_uid: string | null;
+            /** Server Uid */
+            server_uid: string | null;
+            /** Workspace Name */
+            workspace_name: string | null;
+            /** Server Name */
+            server_name: string | null;
+            /** Client Ip */
+            client_ip: string | null;
+            /** Target */
+            target: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * AuditPageRead
+         * @description Audit entries, newest first.
+         */
+        AuditPageRead: {
+            /** Entries */
+            entries: components["schemas"]["AuditEntryRead"][];
+            /** Next Before */
+            next_before: string | null;
         };
         /**
          * AuthType
@@ -2517,6 +2648,79 @@ export interface operations {
             };
         };
     };
+    get_audit_api_admin_audit_get: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                user?: number | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_app_logs_api_admin_logs_get: {
+        parameters: {
+            query?: {
+                level?: ("DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL") | null;
+                logger?: string | null;
+                q?: string | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppLogPageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_this_machine_api_admin_this_machine_get: {
         parameters: {
             query?: never;
@@ -3890,6 +4094,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HistoryStatusRead"];
+                };
+            };
+        };
+    };
+    workspace_audit_api_workspaces__workspace_id__audit_get: {
+        parameters: {
+            query?: {
+                action?: string | null;
+                user?: number | null;
+                from?: string | null;
+                to?: string | null;
+                limit?: number | null;
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

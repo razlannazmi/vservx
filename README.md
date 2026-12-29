@@ -100,6 +100,7 @@ vservx remembers how each vLLM container or systemd service was launched, so one
 - **The sign-up switch:** an admin can close sign-up under Admin → Accounts. The sign-in page then has no "Create an account" link.
 - **Admin or member:** admins approve sign-ups, make or remove admins, disable accounts and set new passwords, see every workspace and change its owner, and run database upgrades. Everyone else is a member. vservx always keeps at least one active admin.
 - **Sessions:** signing in to the web app sets an HttpOnly session cookie that lasts 7 days (`VSERVX_ACCESS_TOKEN_MINUTES`). Changing your password signs out your other sessions, and Account → Sign out everywhere signs out all of them, this one included. API clients can use the bearer token from `POST /api/auth/login` instead.
+- **Audit:** with a [history store](#history-store), vservx records who did what: sign-ins, including failed and refused ones; sign-ups, password changes and Sign out everywhere; admins' changes to accounts and sign-up; workspace, member, server, saved key and threshold changes; and database upgrades. Each entry keeps the time, the account's name and email, the address it came from, and which fields or settings changed, never their values: no passwords, keys or other secrets. A failed sign-in names the account only when the email belongs to one, and otherwise says "unknown account" without keeping what was typed. Admins read every entry under Admin → Audit, and vservx's own log under Admin → Logs. A workspace's owner reads its entries on the workspace's Activity page.
 - **Password guessing:** after 20 failed sign-ins from one address within 15 minutes, or 100 for one email from any number of addresses, sign-in answers 429 until the oldest of them is 15 minutes old, without checking the password. Sign-up allows 5 requests per address per hour. The counts are kept in memory, so a restart clears them. Behind a reverse proxy on another machine, give `vservx serve --forwarded-allow-ips` the proxy's address ([Run in production](#run-in-production)); otherwise every client counts as the proxy.
 
 ### Workspaces
@@ -320,6 +321,8 @@ If the database can't be reached, vservx keeps running: records wait in memory (
 | `VSERVX_LOG_PAGE_MAX_LINES` | `1000` | Most lines one page may ask for |
 | `VSERVX_LOG_TAIL_LINES` | `500` | Without a store: lines the Logs tab reads, and the most it may ask for |
 | `VSERVX_LOG_TAIL_SECONDS` | `5` | Without a store: one read of an instance's output serves every ask for this long |
+| `VSERVX_HISTORY_PAGE_ROWS` | `100` | Audit entries or vservx log records in one page, when a read doesn't ask for a number |
+| `VSERVX_HISTORY_PAGE_MAX_ROWS` | `500` | Most entries one page of the audit or vservx's log may ask for |
 
 How the store reads, writes and looks after itself. The defaults suit most installs:
 

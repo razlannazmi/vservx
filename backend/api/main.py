@@ -21,6 +21,7 @@ from api.db.crypto import init_crypto
 from api.db.engine import create_engine, create_sessionmaker
 from api.enums import DatabaseState
 from api.history import open_store
+from api.history.applog import install_store_logging
 from api.history.types import HistoryRequired, HistoryUnavailable
 from api.routers import router as api_router
 from api.service.database import DatabaseGate, DatabaseNotReady
@@ -74,6 +75,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Started before anything can write to it; returns at once even when the store is unreachable.
     app.state.history = open_store(settings)
     await app.state.history.start()
+    stop_store_logging = install_store_logging(app.state.history)
     app.state.watcher = Watcher(app.state.sessionmaker, settings, app.state.history)
 
     async def on_database_ready() -> None:
@@ -91,6 +93,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         # Closes every server's SSH connection.
         await app.state.watcher.stop()
+        # Before the store stops, so nothing logged after it is handed to a stopped store.
+        stop_store_logging()
         # After the watcher, so its last records are flushed.
         await app.state.history.stop()
         await engine.dispose()

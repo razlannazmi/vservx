@@ -2,11 +2,13 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from api.auth import require_admin
 from api.db import migrate
+from api.db.deps import SessionDep
 from api.enums import DatabaseState, StoreState
+from api.history.audit import record_audit
 from api.history.deps import HistoryDep
 from api.history.types import HistoryStore
 from api.history.writer import describe
@@ -37,19 +39,26 @@ async def get_database(gate: DatabaseGateDep, history: HistoryDep) -> DatabaseRe
 
 @router.post("/upgrade", response_model=DatabaseRead)
 async def upgrade_database(
-    gate: DatabaseGateDep, history: HistoryDep, user: Annotated[User, Depends(require_admin)]
+    gate: DatabaseGateDep, history: HistoryDep, user: Annotated[User, Depends(require_admin)], session: SessionDep,
+    request: Request,
 ) -> DatabaseRead:
     """Upgrade SQLite if it's behind, then the history store if it's behind."""
+    behind = gate.status is not None and gate.status.state is DatabaseState.UPGRADE_REQUIRED
     try:
         await gate.upgrade(user)
     except migrate.UpgradeError as exc:
         newer = gate.status is not None and gate.status.state is DatabaseState.NEWER_THAN_APP
         code = status.HTTP_409_CONFLICT if newer else status.HTTP_500_INTERNAL_SERVER_ERROR
         raise HTTPException(status_code=code, detail=str(exc)) from None
+    store_upgraded = False
     if history.status().state is StoreState.UPGRADE_REQUIRED:
         try:
-            await history.upgrade()
+            store_upgraded = await history.upgrade()
         except Exception as exc:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"History store upgrade failed: {describe(exc)}") from None
+    if behind or store_upgraded:
+        # While SQLite was behind, `user` was read without its uid; read again now it's current.
+        record_audit(request, "database.upgrade", user=await session.get(User, user.id) or user,
+                     detail={"sqlite": behind, "history_store": store_upgraded})
     return _database_read(gate, history)

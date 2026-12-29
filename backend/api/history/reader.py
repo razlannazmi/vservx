@@ -12,17 +12,24 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
-from sqlalchemy import text
+from sqlalchemy import Select, or_, select, text, tuple_
 from sqlalchemy.exc import DBAPIError, InterfaceError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from api.db.base import utcnow
 from api.enums import InstanceSource
+from api.history import schema
 from api.history.maintainer import ORIGIN
 from api.history.resolution import Resolution, pick_resolution
 from api.history.schema import GPU_METRICS, USAGE_METRICS
 from api.history.types import (
     LOG_LEVELS,
+    AppLogEntry,
+    AppLogPage,
+    AppLogQuery,
+    AuditEntry,
+    AuditPage,
+    AuditQuery,
     GpuHistory,
     GpuPoint,
     GpuSeries,
@@ -37,6 +44,7 @@ from api.history.types import (
     Span,
     StateChange,
     UsageSeries,
+    split_before,
 )
 from api.watch.frameworks import instance_key
 from api.watch.usage import UsagePoint
@@ -176,10 +184,8 @@ class Reader:
             where.append("text ILIKE :text ESCAPE '\\'")
             params["text"] = f"%{_escape_like(query.text)}%"
         if query.before:
-            at, _, seq = query.before.rpartition("|")
             where.append("(at, seq) < (:before_at, :before_seq)")
-            params["before_at"] = datetime.fromisoformat(at)
-            params["before_seq"] = int(seq)
+            params["before_at"], params["before_seq"] = split_before(query.before)
         rows = await self._rows(
             "SELECT at, seq, stream, level, request, text FROM model_logs "
             f"WHERE {' AND '.join(where)} ORDER BY at DESC, seq DESC LIMIT :limit", params)
@@ -187,6 +193,56 @@ class Reader:
                  for row in rows[:query.limit]]
         more = len(rows) > query.limit
         return LogPage(lines, f"{lines[-1].at.isoformat()}|{lines[-1].seq}" if more else None)
+
+    async def audit(self, query: AuditQuery) -> AuditPage:
+        """Newest first. `before` is the `next_before` of the page before: "<at iso>|<id>"."""
+        table = schema.audit_entries
+        statement = select(table).where(table.c.at >= query.span.start, table.c.at <= query.span.end)
+        for name in ("action", "user_uid", "workspace_uid"):
+            if (value := getattr(query, name)) is not None:
+                statement = statement.where(table.c[name] == value)
+        if query.before:
+            at, id_ = split_before(query.before)
+            statement = statement.where(tuple_(table.c.at, table.c.id) < tuple_(at, id_))
+        rows = await self._select(statement.order_by(table.c.at.desc(), table.c.id.desc()).limit(query.limit + 1))
+        page = rows[:query.limit]
+        entries = [AuditEntry(row.at, row.action, row.result, row.user_uid, row.user_name, row.user_email,
+                              row.workspace_uid, row.server_uid, row.client_ip, row.target, row.detail)
+                   for row in page]
+        more = len(rows) > query.limit
+        return AuditPage(entries, f"{page[-1].at.isoformat()}|{page[-1].id}" if more else None)
+
+    async def app_logs(self, query: AppLogQuery) -> AppLogPage:
+        """Newest first. `before` is the `next_before` of the page before: "<at iso>|<entries at that time shown>".
+
+        - app_logs has no id, so entries sharing a time are ordered by logger, message and level, and a
+          page that ends among them carries how many of them it has shown.
+        - `logger` matches that logger and the loggers below it.
+        - `text` matches the message or the exception, ignoring case.
+        """
+        table = schema.app_logs
+        statement = select(table).where(table.c.at >= query.span.start, table.c.at <= query.span.end)
+        if query.level in LOG_LEVELS:
+            statement = statement.where(table.c.level.in_(LOG_LEVELS[LOG_LEVELS.index(query.level):]))
+        if query.logger:
+            statement = statement.where(or_(table.c.logger == query.logger,
+                                            table.c.logger.startswith(f"{query.logger}.", autoescape=True)))
+        if query.text:
+            pattern = f"%{_escape_like(query.text)}%"
+            statement = statement.where(or_(table.c.message.ilike(pattern, escape="\\"),
+                                            table.c.exception.ilike(pattern, escape="\\")))
+        before_at, shown = split_before(query.before) if query.before else (None, 0)
+        if before_at is not None:
+            statement = statement.where(table.c.at <= before_at).offset(shown)
+        order = (table.c.at.desc(), table.c.logger, table.c.message, table.c.level)
+        rows = await self._select(statement.order_by(*order).limit(query.limit + 1))
+        page = rows[:query.limit]
+        entries = [AppLogEntry(row.at, row.level, row.logger, row.message, row.exception) for row in page]
+        if len(rows) <= query.limit:
+            return AppLogPage(entries, None)
+        last = page[-1].at
+        at_last = sum(1 for row in page if row.at == last) + (shown if last == before_at else 0)
+        return AppLogPage(entries, f"{last.isoformat()}|{at_last}")
 
     async def resume(self, server_uid: str) -> ResumePoint:
         params = {"uid": server_uid}
@@ -216,6 +272,10 @@ class Reader:
     async def _rows(self, sql: str, params: dict[str, Any]) -> list[Any]:
         async with self._engine.connect() as conn:
             return list(await conn.execute(text(sql), params))
+
+    async def _select(self, statement: Select[Any]) -> list[Any]:
+        async with self._engine.connect() as conn:
+            return list(await conn.execute(statement))
 
 
 def _series_params(series: SeriesRef) -> dict[str, str]:

@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -82,4 +83,50 @@ class LogPageRead(BaseModel):
     stored: bool
     lines: list[LogLineRead]
     # Pass as `before` for the next, older page; None when there's nothing older (and for a live tail).
+    next_before: str | None
+
+
+class AuditEntryRead(BaseModel):
+    at: datetime
+    action: str
+    # ok, failed or blocked.
+    result: str
+    # Copied when the entry was made, so they outlive the account.
+    user_uid: str | None
+    user_name: str | None
+    user_email: str | None
+    workspace_uid: str | None
+    server_uid: str | None
+    # The workspace's and server's names now; None when the entry has none or they were deleted.
+    workspace_name: str | None
+    server_name: str | None
+    client_ip: str | None
+    # What was acted on: an account's email, or a server's, key's or workspace's name.
+    target: str | None
+    # Field names, ids and plain settings; never secrets.
+    detail: dict[str, Any]
+
+
+class AuditPageRead(BaseModel):
+    """Audit entries, newest first."""
+
+    entries: list[AuditEntryRead]
+    # Pass as `before` for the next, older page; None when there's nothing older.
+    next_before: str | None
+
+
+class AppLogEntryRead(BaseModel):
+    at: datetime
+    level: str
+    logger: str
+    message: str
+    # The traceback, when the record carried one.
+    exception: str | None
+
+
+class AppLogPageRead(BaseModel):
+    """vservx's own log, newest first."""
+
+    entries: list[AppLogEntryRead]
+    # Pass as `before` for the next, older page; None when there's nothing older.
     next_before: str | None

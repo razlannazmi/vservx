@@ -18,3 +18,10 @@ function rank(level: string | null): number {
 export function atLeast(level: string | null, minimum: string | null): boolean {
   return minimum === null || rank(level) >= rank(minimum);
 }
+
+// The colour a level is shown in: errors and warnings stand out, everything else stays quiet.
+export function levelTone(level: string | null): string {
+  if (level === "ERROR" || level === "CRITICAL") return "text-status-bad";
+  if (level === "WARNING") return "text-status-warn";
+  return "text-muted-foreground";
+}

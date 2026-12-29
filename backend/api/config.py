@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     log_tail_seconds: PositiveFloat = 5.0
     log_page_lines: PositiveInt = 200
     log_page_max_lines: PositiveInt = 1000
+    # Audit entries or vservx log records in one page: by default, and at most.
+    history_page_rows: PositiveInt = 100
+    history_page_max_rows: PositiveInt = 500
     # How the history store reads, writes and looks after itself.
     # Reads:
     # - each read's time limit, covering getting a connection and running the query

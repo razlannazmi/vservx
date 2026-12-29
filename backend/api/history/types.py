@@ -322,6 +322,12 @@ class AppLogPage:
     next_before: str | None
 
 
+def split_before(before: str) -> tuple[datetime, int]:
+    """A page's next_before, "<at iso>|<number>". Raises ValueError when it isn't one."""
+    at, _, number = before.rpartition("|")
+    return datetime.fromisoformat(at), int(number)
+
+
 @dataclass(frozen=True)
 class ResumePoint:
     """What a server's watch needs to carry on where the last run stopped.

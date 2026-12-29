@@ -6,7 +6,7 @@
   import { Input } from "$lib/components/ui/input/index.js";
   import * as Select from "$lib/components/ui/select/index.js";
   import { history, isoTime } from "$lib/history.svelte";
-  import { atLeast, FOLLOW_MS, LOG_LEVELS, type LogLevel } from "$lib/logs";
+  import { atLeast, FOLLOW_MS, levelTone, LOG_LEVELS, type LogLevel } from "$lib/logs";
   import { every } from "$lib/poll";
   import { instanceKey } from "$lib/watch";
 
@@ -157,12 +157,6 @@
     const date = new Date(at);
     return manyDays ? `${DAY.format(date)} ${TIME.format(date)}` : TIME.format(date);
   }
-
-  function levelClass(value: string | null): string {
-    if (value === "ERROR" || value === "CRITICAL") return "text-status-bad";
-    if (value === "WARNING") return "text-status-warn";
-    return "text-muted-foreground";
-  }
 </script>
 
 <div class="space-y-2">
@@ -216,7 +210,7 @@
         {#each shown as line, index (index)}
           <li class="flex gap-3 break-all whitespace-pre-wrap">
             <span class="shrink-0 text-muted-foreground tabular-nums">{stamp(line.at)}</span>
-            <span class="w-16 shrink-0 {levelClass(line.level)}">{line.level ?? ""}</span>
+            <span class="w-16 shrink-0 {levelTone(line.level)}">{line.level ?? ""}</span>
             <span class="min-w-0">{line.text}</span>
           </li>
         {/each}

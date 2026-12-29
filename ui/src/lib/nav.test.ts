@@ -5,12 +5,13 @@ import { activeTab, tabTarget, workspacePages } from "./nav";
 
 const ws = (id: number, slug: string, role: Workspace["role"] = "viewer") => ({ id, slug, role, name: slug }) as Workspace;
 
-test("workspacePages: settings only for owners", () => {
+test("workspacePages: settings and activity only for owners", () => {
   expect(workspacePages(ws(1, "aicoe", "owner")).map((p) => p.href)).toEqual([
     "/workspaces/aicoe",
     "/workspaces/aicoe/keys",
     "/workspaces/aicoe/members",
     "/workspaces/aicoe/settings",
+    "/workspaces/aicoe/activity",
   ]);
   expect(workspacePages(ws(1, "aicoe", "operator")).map((p) => p.name)).toEqual(["servers", "keys", "members"]);
 });

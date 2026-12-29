@@ -13,7 +13,7 @@ from api.db.base import utcnow
 from api.db.deps import SessionDep
 from api.enums import InstanceSource
 from api.history.deps import HistoryDep
-from api.history.types import LOG_LEVELS, LogLevel, LogLine, LogQuery, SeriesRef, Span
+from api.history.types import LOG_LEVELS, LogLevel, LogLine, LogQuery, SeriesRef, Span, split_before
 from api.models import Server, User
 from api.routers.servers import get_server_or_404
 from api.schemas.history import (
@@ -44,17 +44,25 @@ def _utc(at: datetime) -> datetime:
     return at.replace(tzinfo=UTC) if at.tzinfo is None else at.astimezone(UTC)
 
 
-def _span(start: Annotated[datetime | None, Query(alias="from")] = None,
-          end: Annotated[datetime | None, Query(alias="to")] = None) -> Span:
-    """From `from` to `to` (now by default). Without `from`, the last history_minutes."""
+From = Annotated[datetime | None, Query(alias="from")]
+To = Annotated[datetime | None, Query(alias="to")]
+
+
+def span_or(start: datetime | None, end: datetime | None, default: timedelta) -> Span:
+    """From `start` to `end` (now by default). Without `start`, `default` before the end."""
     end = _utc(end) if end is not None else utcnow()
-    start = _utc(start) if start is not None else end - timedelta(minutes=get_settings().history_minutes)
+    start = _utc(start) if start is not None else end - default
     if start >= end:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="from must be before to")
     return Span(start, end)
 
 
-def _bounded(name: str, value: int | None, default: int, most: int) -> int:
+def _span(start: From = None, end: To = None) -> Span:
+    """From `from` to `to` (now by default). Without `from`, the last history_minutes."""
+    return span_or(start, end, timedelta(minutes=get_settings().history_minutes))
+
+
+def bounded(name: str, value: int | None, default: int, most: int) -> int:
     if value is None:
         return default
     if value > most:
@@ -65,29 +73,27 @@ def _bounded(name: str, value: int | None, default: int, most: int) -> int:
 def _max_points(max_points: Annotated[int | None, Query(ge=1)] = None) -> int:
     """history_points by default, and at most history_max_points."""
     settings = get_settings()
-    return _bounded("max_points", max_points, settings.history_points, settings.history_max_points)
+    return bounded("max_points", max_points, settings.history_points, settings.history_max_points)
 
 
 def _log_limit(limit: Annotated[int | None, Query(ge=1)] = None) -> int:
     """log_page_lines by default, and at most log_page_max_lines."""
     settings = get_settings()
-    return _bounded("limit", limit, settings.log_page_lines, settings.log_page_max_lines)
+    return bounded("limit", limit, settings.log_page_lines, settings.log_page_max_lines)
 
 
 def _tail(tail: Annotated[int | None, Query(ge=1)] = None) -> int:
     """log_tail_lines by default, and at most that."""
     lines = get_settings().log_tail_lines
-    return _bounded("tail", tail, lines, lines)
+    return bounded("tail", tail, lines, lines)
 
 
 def _before(before: str | None = None) -> str | None:
-    """A page's next_before: "<at iso>|<seq>"."""
+    """A page's next_before: "<at iso>|<number>"."""
     if before is None:
         return None
-    at, _, seq = before.rpartition("|")
     try:
-        datetime.fromisoformat(at)
-        int(seq)
+        split_before(before)
     except ValueError:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="before must be a page's next_before") from None
@@ -95,6 +101,7 @@ def _before(before: str | None = None) -> str | None:
 
 
 SpanDep = Annotated[Span, Depends(_span)]
+BeforeDep = Annotated[str | None, Depends(_before)]
 MaxPointsDep = Annotated[int, Depends(_max_points)]
 
 
@@ -187,7 +194,7 @@ def _shown(line: LogLine, level: LogLevel | None, text: str | None) -> bool:
 async def list_instance_logs(server_id: int, name: str, access: WorkspaceAccessDep, session: SessionDep,
                              user: CurrentUserDep, watcher: WatcherDep, history: HistoryDep, span: SpanDep,
                              limit: Annotated[int, Depends(_log_limit)], tail: Annotated[int, Depends(_tail)],
-                             before: Annotated[str | None, Depends(_before)],
+                             before: BeforeDep,
                              source: InstanceSource = InstanceSource.DOCKER, level: LogLevel | None = None,
                              q: str | None = None) -> LogPageRead:
     """An instance's output, newest first, at `level` or above and containing `q` (any case).

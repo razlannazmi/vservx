@@ -56,3 +56,20 @@ export function markerLabel(change: StateChangeRead): string {
 
 /** Times for a query string: ISO 8601, in UTC. */
 export const isoTime = (ms: number) => new Date(ms).toISOString();
+
+const DAY_MS = 86_400_000;
+
+/** How far back the audit and vservx log pages read. A null `ms` is everything the store keeps. */
+export const SINCE_OPTIONS = [
+  { value: "day", label: "Last 24 hours", ms: DAY_MS },
+  { value: "week", label: "Last 7 days", ms: 7 * DAY_MS },
+  { value: "month", label: "Last 30 days", ms: 30 * DAY_MS },
+  { value: "all", label: "Everything kept", ms: null },
+] as const;
+export type Since = (typeof SINCE_OPTIONS)[number]["value"];
+
+/** The `from` to ask for, or null for everything kept. */
+export function sinceFrom(since: Since, now = Date.now()): string | null {
+  const ms = SINCE_OPTIONS.find((option) => option.value === since)?.ms ?? null;
+  return ms === null ? null : isoTime(now - ms);
+}

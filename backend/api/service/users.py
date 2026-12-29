@@ -117,6 +117,8 @@ async def seed_admin(session: AsyncSession, settings: Settings) -> User | None:
             "Created admin account %s with generated password: %s  "
             "(shown once; change it after signing in, or set VSERVX_ADMIN_PASSWORD before first run)",
             user.email, password,
+            # Printed, never kept in the history store.
+            extra={"no_store": True},
         )
     else:
         logger.info("Created admin account %s", user.email)

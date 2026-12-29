@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.config import Settings, get_settings
 from api.enums import WorkspaceRole
-from api.models import Server
+from api.history.types import AuditQuery
+from api.models import Server, Workspace
 from tests.helpers import (
     SERVER_BODY,
     USER_PASSWORD,
@@ -145,3 +146,34 @@ def test_request_lines_switch_is_for_operators(client: TestClient, api: TestClie
     assert store.forgotten_request_lines == []
     client.patch(path, json={"keep_request_logs": False}, headers=operator)
     assert store.forgotten_request_lines == [db(uid)]
+
+
+def test_admin_logs_are_admin_only(client: TestClient,
+                                   member_headers: Callable[[WorkspaceRole], dict[str, str]]) -> None:
+    viewer = member_headers(WorkspaceRole.VIEWER)
+    for path in ("/api/admin/logs", "/api/admin/audit"):
+        assert client.get(path, headers=viewer).status_code == 403, path
+
+
+def test_workspace_audit_is_owner_only_and_scoped(client: TestClient, api: TestClient, w: str, workspace: int,
+                                                  db: Db,
+                                                  member_headers: Callable[[WorkspaceRole], dict[str, str]]) -> None:
+    store = client.app.state.history = RecordingStore()
+    other = api.post("/api/workspaces", json={"name": "Other"}).json()["id"]
+    operator = member_headers(WorkspaceRole.OPERATOR)
+    assert client.get(f"{w}/audit", headers=operator).status_code == 403
+    assert api.get(f"{w}/audit", params={"workspace": other}).status_code == 200
+
+    async def uid(session: AsyncSession) -> str:
+        return await session.scalar(select(Workspace.uid).where(Workspace.id == workspace))
+
+    query = store.queries[-1]
+    assert isinstance(query, AuditQuery)
+    assert query.workspace_uid == db(uid)
+
+
+def test_audit_needs_a_store(api: TestClient, w: str) -> None:
+    for path in ("/api/admin/audit", "/api/admin/logs", f"{w}/audit"):
+        response = api.get(path)
+        assert response.status_code == 409, path
+        assert response.json()["code"] == "history_store_required"
