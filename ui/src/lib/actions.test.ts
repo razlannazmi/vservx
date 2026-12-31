@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { actionLine, confirmation, offNotice } from "$lib/actions";
+import { actionLine, confirmation, offNotice, redeployNotes } from "$lib/actions";
 import type { ActionRead, WatchedInstanceRead } from "$lib/api/client";
 import { clockTime } from "$lib/format";
 
@@ -60,4 +60,12 @@ test("offNotice says who can turn actions on", () => {
   );
   expect(offNotice("not_connected", { kind: "ssh" }, true)).toBeNull();
   expect(offNotice(null, { kind: "ssh" }, true)).toBeNull();
+});
+
+test("redeployNotes says whether the unit file changed, and what else is read again", () => {
+  expect(redeployNotes("systemd", { unit_changed: true })[0]).toBe("Its unit file changed since systemd loaded it.");
+  expect(redeployNotes("systemd", { unit_changed: false })[0]).toContain("hasn't changed");
+  expect(redeployNotes("systemd", { unit_changed: null })[0]).toContain("doesn't say");
+  expect(redeployNotes("systemd", { unit_changed: true })[1]).toContain("every unit file on the server");
+  expect(redeployNotes("systemd-user", { unit_changed: true })[1]).toContain("every user unit file");
 });

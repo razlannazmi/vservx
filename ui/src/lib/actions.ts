@@ -1,6 +1,14 @@
 /** Words and rules for acting on an instance: start, stop, restart, force kill, redeploy. */
 
-import type { ActionRead, ActionsOff, InstanceAction, ServerKind, WatchedInstanceRead } from "$lib/api/client";
+import type {
+  ActionRead,
+  ActionsOff,
+  InstanceAction,
+  InstanceSource,
+  RedeployCheckRead,
+  ServerKind,
+  WatchedInstanceRead,
+} from "$lib/api/client";
 import { clockTime, secondsAgo } from "$lib/format";
 import type { Tone } from "$lib/servers";
 import { dayMonth, formatNumber } from "$lib/watch";
@@ -85,6 +93,20 @@ export function confirmation(
     message: [where, cutOff(instance), CONSEQUENCE[action]].filter(Boolean).join(" "),
     confirmLabel: ACTION_LABELS[action],
   };
+}
+
+/** What redeploying a systemd service does, from what was just read on the server. */
+export function redeployNotes(source: InstanceSource, check: RedeployCheckRead): string[] {
+  const file = {
+    true: "Its unit file changed since systemd loaded it.",
+    false: "Its unit file hasn't changed since systemd loaded it.",
+    null: "systemd doesn't say whether its unit file changed.",
+  }[`${check.unit_changed}`];
+  const files = source === "systemd-user" ? "every user unit file of the server's sign-in user" : "every unit file on the server";
+  return [
+    file,
+    `systemd reads ${files} again. Other services keep running, but an edit to one takes effect at its next restart.`,
+  ];
 }
 
 /** Who may turn a server's Allow actions switch on: the workspace's owner, or an app admin for this machine. */

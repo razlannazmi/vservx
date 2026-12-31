@@ -44,7 +44,8 @@ class Container:
     image: str
     # Path then Args. May hold --api-key, so it's never shown or logged.
     command: list[str] = field(repr=False)
-    # Docker's State.Status: running, restarting, paused, exited, dead, created or removing.
+    # Docker's State.Status: running, restarting, paused, exited, dead, created or removing. Or stopping: a systemd
+    # unit whose processes haven't all ended yet, which counts as stopped.
     status: str
     exit_code: int | None
     oom_killed: bool

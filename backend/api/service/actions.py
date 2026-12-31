@@ -10,6 +10,7 @@ import logging
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
+import asyncssh
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -18,9 +19,9 @@ from api.db.base import utcnow
 from api.enums import ActionResult, ActionsOff, InstanceAction, InstanceSource, ServerKind, WatchState
 from api.history.types import AuditEntry, HistoryStore
 from api.models import ActionHistory, Instance, Server, User
-from api.schemas.action import ActionAsk, ActionRead
+from api.schemas.action import ActionAsk, ActionRead, RedeployCheckRead
 from api.watch import local
-from api.watch.actions import Outcome, actions_for, run_action
+from api.watch.actions import NO_DOCKER_REDEPLOY, ActionTarget, Outcome, actions_for, run_action, unit_changed
 from api.watch.frameworks import instance_key
 from api.watch.server import ServerWatch
 from api.watch.watcher import Watcher
@@ -43,6 +44,7 @@ _OFF = {
 REPLACED = "This instance was replaced since you opened it. Look again and retry."
 CHANGED = "It changed before the action could run. Look again and retry."
 CANT_READ = "vservx couldn't read the server again, so nothing was changed."
+CANT_CHECK = "vservx couldn't read the server. Try again."
 UNEXPECTED = "vservx hit an error; its log says more."
 
 
@@ -121,22 +123,15 @@ class ActionRunner:
                   ask: ActionAsk, entry: AuditEntry) -> ActionRead:
         """Start the action in the background and return at once. `entry` is its audit entry; its time and
         result are filled in when it ends. Raises ActionRefused or InstanceNotWatched."""
-        if off := self.off(server, self._watcher.summary(server.id).state):
-            raise ActionRefused(_OFF[off])
         key = instance_key(source, name)
         slot = (server.uid, key)
-        watch = self._watch(server.id, server.uid)
-        target = watch.action_target(key) if watch is not None else None
-        if target is None:
-            raise InstanceNotWatched
+        _, target = self._find(server, key)
         if (other := self._running.get(slot)) is not None:
             raise ActionRefused(f"{LABELS[other.read.action]} is already running on this instance, "
                                 f"started by {other.read.by}.")
         if target.container.id != ask.container_id:
             raise ActionRefused(REPLACED)
-        if action not in actions_for(target.container, target.state):
-            raise ActionRefused(f"{LABELS[action]} isn't possible while the instance is "
-                                f"{target.state.replace('_', ' ')}.")
+        self._require_offered(target, action)
         # Claimed before the first await, so two requests can't both get here.
         run = _Run(server.id, server.uid, key, ask,
                    ActionRead(source=source, name=name, action=action, by=user.name, started_at=utcnow(),
@@ -149,6 +144,36 @@ class ActionRunner:
             raise
         run.task = asyncio.create_task(self._carry_out(run), name=f"action-{action}-{run.row_id}")
         return run.read
+
+    async def check(self, server: Server, source: InstanceSource, name: str) -> RedeployCheckRead:
+        """What redeploying the instance would do now. Raises like `run`."""
+        watch, target = self._find(server, instance_key(source, name))
+        self._require_offered(target, InstanceAction.REDEPLOY)
+        host = watch.action_host()
+        if host is None:
+            raise ActionRefused(_OFF[ActionsOff.NOT_CONNECTED])
+        try:
+            return RedeployCheckRead(unit_changed=await unit_changed(host, target.container))
+        except (TimeoutError, asyncssh.Error, OSError):
+            raise ActionRefused(CANT_CHECK) from None
+
+    def _find(self, server: Server, key: str) -> tuple[ServerWatch, ActionTarget]:
+        """The instance, on a server whose actions are on."""
+        if off := self.off(server, self._watcher.summary(server.id).state):
+            raise ActionRefused(_OFF[off])
+        watch = self._watch(server.id, server.uid)
+        target = watch.action_target(key) if watch is not None else None
+        if watch is None or target is None:
+            raise InstanceNotWatched
+        return watch, target
+
+    @staticmethod
+    def _require_offered(target: ActionTarget, action: InstanceAction) -> None:
+        if action is InstanceAction.REDEPLOY and target.container.source is InstanceSource.DOCKER:
+            raise ActionRefused(NO_DOCKER_REDEPLOY)
+        if action not in actions_for(target.container, target.state):
+            raise ActionRefused(f"{LABELS[action]} isn't possible while the instance is "
+                                f"{target.state.replace('_', ' ')}.")
 
     def _watch(self, server_id: int, server_uid: str) -> ServerWatch | None:
         watch = self._watcher.watch(server_id)

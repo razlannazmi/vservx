@@ -157,6 +157,20 @@ def show_command(units: list[str], user: bool) -> str:
             f"{' '.join(shlex.quote(u) for u in units)} | LC_ALL=C awk {shlex.quote(ENV_FILTER_AWK)}")
 
 
+# The characters systemd allows in a unit name. systemctl also takes patterns, so * ? and [ are left out.
+_SAFE_UNIT = re.compile(r"[A-Za-z0-9:_.\\@-]+\.service")
+
+
+def safe_unit(name: str) -> bool:
+    """Whether systemctl reads the name as that one service and nothing else."""
+    return _SAFE_UNIT.fullmatch(name) is not None
+
+
+def needs_reload_command(unit: str, user: bool) -> str:
+    """Prints NeedDaemonReload=yes when the unit's file changed since systemd loaded it."""
+    return f"LC_ALL=C {_systemctl(user)} show -p NeedDaemonReload -- {shlex.quote(unit)}"
+
+
 @dataclass(frozen=True)
 class UnitInfo:
     name: str
@@ -285,7 +299,8 @@ def docker_wrapped(argv: list[str]) -> bool:
 
 
 def systemd_state(info: UnitInfo) -> tuple[str, int | None, bool]:
-    """Docker's status words for a unit, so api/watch/states.py needs no changes."""
+    """Docker's status words for a unit, so api/watch/states.py reads both. One is systemd's own: "stopping", for
+    a unit told to stop whose processes haven't all ended."""
     active, sub = info.active_state, info.sub_state
     oom = info.result == "oom-kill"
     if active == "active":
@@ -294,7 +309,9 @@ def systemd_state(info: UnitInfo) -> tuple[str, int | None, bool]:
         return ("running", None, False)
     if active == "activating":
         return ("restarting" if sub == "auto-restart" else "running", None, False)
-    if active == "deactivating" or (active == "inactive" and info.result == "success"):
+    if active == "deactivating":
+        return ("stopping", None, False)
+    if active == "inactive" and info.result == "success":
         return ("exited", 0, False)
     return ("dead", info.exit_status, oom)
 

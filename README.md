@@ -23,11 +23,11 @@ On bare GPU servers, checking which models are running, on which ports, and how 
 vservx watches every saved server that has passed a connection test, all the time, over one SSH connection per server that it keeps open. It looks for vLLM containers and systemd services every minute (and when you press Refresh). Nothing is installed on the server, but it needs:
 
 - **Docker.** vLLM containers are found with `docker ps` and `docker inspect`. A container counts as vLLM when its image or its command mentions vLLM, so custom images are found too.
-- **systemd.** vLLM run as a systemd service is found with `systemctl`, which needs no sudo. A server without systemd is skipped without an error. (Plain processes aren't found yet.)
+- **systemd.** vLLM run as a systemd service is found with `systemctl`, which needs no sudo; only [actions](#actions) on system services do. A server without systemd is skipped without an error. (Plain processes aren't found yet.)
 - **`nvidia-smi`** for the GPU panel. Optional.
 - **SSH TCP forwarding** (`AllowTcpForwarding`, on by default) **or `curl`** on the server, to reach vLLM's port from the server's own side. vLLM's port never needs to be exposed.
 
-**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line, and only docker runs through sudo: `docker ps`, `inspect` and `logs` for watching, and `start`, `stop`, `restart` and `kill` when someone uses an [action](#actions). The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
+**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line. Only docker runs through sudo (`docker ps`, `inspect` and `logs` for watching, and `start`, `stop`, `restart` and `kill` when someone uses an [action](#actions)), and `systemctl` for actions on system services. The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
 
 ```
 <user> ALL=(root) NOPASSWD: /usr/bin/docker
@@ -41,10 +41,24 @@ Being able to run docker is still root on that server, through this rule or the 
 
 **systemd services.** A unit counts as vLLM when its `ExecStart` runs vLLM (`vllm serve …` or `python -m vllm.entrypoints.openai.api_server …`). The port, model, context length and `--host` come from `ExecStart`, and `VLLM_API_KEY` from `Environment=`. vLLM is reached at `127.0.0.1` unless `--host` names an address other than `0.0.0.0` or `::`. Instance rows read `systemd · <unit>`, or `systemd --user · <unit>` for a user service.
 
-- **Wrapper scripts.** A unit whose name contains `vllm` but whose `ExecStart` isn't recognised (for example `ExecStart=/opt/start-vllm.sh`) is checked while it runs: vservx reads the command lines of the processes in its cgroup. If one is a vLLM process, the unit counts and its settings come from that command line. A stopped wrapper unit is shown once it has been confirmed this way; one that has never been seen running isn't.
+- **Wrapper scripts.** A unit whose name contains `vllm` but whose `ExecStart` isn't recognised (for example `ExecStart=/opt/start-vllm.sh`) is checked while it runs: vservx reads the command lines of the processes in its cgroup. If one is a vLLM process, the unit counts and its settings come from that command line. A stopped wrapper unit is shown once it has been confirmed this way; one that has never been seen running isn't. A running unit whose file systemd can no longer read is checked the same way, whatever its name.
 - **User services.** On SSH servers, vservx also reads the `systemctl --user` services of the user it signs in as. It skips them silently when that user has no user bus. Other users' user services are never read.
 - **Skipped.** A unit whose `ExecStart` runs `docker run`, `docker start`, `docker compose` or `podman` is skipped, since its container is found through Docker. `EnvironmentFile=` contents are never read, so a setting that lives only there isn't seen.
 - **Secrets.** `Environment=` values whose names look secret are filtered on the server, by the same rules as a container's env vars, so only their names cross SSH.
+- **Actions need more than reading.** [Actions](#actions) on a system service try `systemctl`, then `sudo -n systemctl`, then `sudo` with the same password as Docker. A user service never needs sudo.
+
+To allow those actions without a password, and nothing else, list the exact commands for each service in a sudoers rule. For `vllm-llama.service`:
+
+```
+<user> ALL=(root) NOPASSWD: /usr/bin/systemctl --no-ask-password start -- vllm-llama.service, \
+    /usr/bin/systemctl --no-ask-password stop -- vllm-llama.service, \
+    /usr/bin/systemctl --no-ask-password restart -- vllm-llama.service, \
+    /usr/bin/systemctl --no-ask-password stop --no-block -- vllm-llama.service, \
+    /usr/bin/systemctl --no-ask-password kill -s SIGKILL -- vllm-llama.service, \
+    /usr/bin/systemctl --no-ask-password daemon-reload
+```
+
+The fourth and fifth commands are for Force kill, and the last is for Redeploy. Leave out what you don't want to allow. A rule for `systemctl` without its arguments, or with `*` in them, is root on that server: `systemctl` can load a unit file from anywhere, and `*` also matches spaces and other units' names.
 
 Each instance shows its state (Ready, Starting, Not responding, Restarting, Crashed, Stopped, Paused), model, port, context length, GPUs, and vLLM version, plus the image for a container. A crashed container shows its exit code, whether it ran out of memory, and how often Docker restarted it; a failed service shows the same from systemd. Paused only applies to containers.
 
@@ -85,15 +99,16 @@ An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `
 - **Docker log drivers.** Docker can read a container's output only with a log driver that keeps it locally (`json-file`, `local` or `journald`). The instance says so when its driver doesn't.
 
 ### Actions
-Operators can start, stop, restart and force kill a Docker container that runs vLLM, from the instance's page. Actions are off until the workspace's owner turns on **Allow actions** in the server's settings.
+Operators can start, stop, restart and force kill any instance vservx watches, from the instance's page, and redeploy a systemd service. Actions are off until the workspace's owner turns on **Allow actions** in the server's settings.
 
 - **The switch.** Only the owner can turn it on; for [This machine](#this-machine), only an app admin. Any operator can turn it off. It turns itself off when the server may be another machine or user from then on: its address, sign-in user or kind changes, another host key is accepted, or, for a server that was never tested, the route through its jump hosts changes.
-- **What each does.** Start, Stop, Restart and Force kill run `docker start`, `stop`, `restart` and `kill` on the container. Stop gives vLLM Docker's stop time (10 seconds by default) to finish. Force kill ends it at once, for when Stop doesn't work.
+- **What each does.** Start, Stop, Restart and Force kill run `docker start`, `stop`, `restart` and `kill` on a container, or `systemctl start`, `stop`, `restart` and `kill -s SIGKILL` on a service. Stop gives vLLM time to finish: 10 seconds in Docker and 90 in systemd, unless the container or unit sets another. Force kill ends it at once, for when Stop doesn't work. A service that's still stopping reads Stopped and offers only Force kill.
+- **Redeploy** runs `systemctl daemon-reload`, then restarts the service, so it starts from its unit file as it is now. A plain Restart keeps using the file as systemd last loaded it. The dialog says whether the file changed since. The reload covers every unit file on the server: it restarts nothing else, but an edit to another service takes effect at that service's next restart.
 - **Asking first.** Everything but Start asks, naming the instance, its model, its server and how many requests will be cut off.
-- **Stop lasts until something starts it.** A container with `restart: always` starts again when Docker or the server restarts.
+- **Stop lasts until something starts it.** A container with `restart: always` starts again when Docker or the server restarts, and an enabled service when the server does.
 - **One at a time.** An instance takes one action at a time. Everyone who can see the server sees what's running, who started it, and that it failed. Only operators and owners see a failed command's output, with secrets masked as in [Logs](#logs).
 - **What's recorded.** The database gets a row for every action before it runs: who, which instance, and how it ended. With a [history store](#history-store), the audit gets an entry when it ends.
-- **Time limit.** After 120 seconds (`VSERVX_ACTION_TIMEOUT_SECONDS`) an action is reported as failed, and vservx stops waiting. The command may still finish on the server, and the instance's state shows it when it does.
+- **Time limit.** After 120 seconds (`VSERVX_ACTION_TIMEOUT_SECONDS`), or 30 minutes for a redeploy (`VSERVX_REDEPLOY_TIMEOUT_SECONDS`), an action is reported as failed, and vservx stops waiting. The command may still finish on the server, and the instance's state shows it when it does.
 - **Keeping vservx read-only.** With `VSERVX_ACTIONS_ENABLED=false`, nobody can act on any server, whatever its switch says.
 
 ### Snapshots
@@ -126,7 +141,7 @@ Servers and saved keys belong to a workspace, and only its members see them. Any
 | See servers, saved keys (never the key itself), members and test results | ✓ | ✓ | ✓ |
 | Test a saved server's connection | ✓ | ✓ | ✓ |
 | Add, edit and delete servers and saved keys; accept a changed host key | | ✓ | ✓ |
-| Start, stop, restart and force kill instances, where the owner allows it | | ✓ | ✓ |
+| Start, stop, restart, force kill and redeploy instances, where the owner allows it | | ✓ | ✓ |
 | Allow actions on a server | | | ✓ |
 | Add and remove members, and change their roles | | | ✓ |
 | Rename the workspace, hand it to another member, delete it | | | ✓ |
@@ -315,6 +330,7 @@ Those for [actions](#actions):
 |---|---|---|
 | `VSERVX_ACTIONS_ENABLED` | `true` | `false` keeps vservx read-only on every server |
 | `VSERVX_ACTION_TIMEOUT_SECONDS` | `120` | The longest a start, stop, restart or force kill may take |
+| `VSERVX_REDEPLOY_TIMEOUT_SECONDS` | `1800` | The same for a redeploy |
 | `VSERVX_ACTION_OUTPUT_LINES` | `20` | Lines kept from a failed action's output |
 
 Local data lives in `~/.config/vservx/` (override with `VSERVX_DATA_DIR`). This directory is the one thing to back up, and the one volume to mount when running in Docker:

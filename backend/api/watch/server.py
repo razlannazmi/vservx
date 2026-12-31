@@ -578,7 +578,7 @@ class ServerWatch:
     def ending(self, key: str) -> EndedRun | None:
         """vservx is about to end the instance's run. None when it has ended already: how it reads doesn't change."""
         instance = self._instances.get(key)
-        if instance is None or instance.state in _ENDED:
+        if instance is None or (instance.state in _ENDED and instance.container.status != "stopping"):
             return None
         run = self._ended[key] = EndedRun(instance.container.id, instance.container.started_at)
         return run
@@ -598,7 +598,7 @@ class ServerWatch:
         self._ended[key] = run
 
     def _check_ended(self, read: dict[InstanceSource, list[Container]]) -> None:
-        """Keep only the ended runs that this discovery's containers are still at."""
+        """Keep only the ended runs that this discovery's containers are still at, and that would read as a crash."""
         containers = {instance_key(source, container.name): container
                       for source, found in read.items() for container in found}
         for key, run in list(self._ended.items()):
@@ -608,7 +608,8 @@ class ServerWatch:
             if container is None or container.id != run.container_id:
                 del self._ended[key]
                 continue
-            over = instance_state(container, None, False) in _ENDED
+            state = instance_state(container, None, False)
+            over = state in _ENDED
             if run.done_at is not None:
                 if self._last_discovery is None or self._last_discovery < run.done_at:
                     continue  # read before the action was done
@@ -616,7 +617,9 @@ class ServerWatch:
                 if over:
                     run.started_at = container.started_at
             given_up = run.until is not None and utcnow() >= run.until
-            if container.started_at != run.started_at or (given_up and not over):
+            # Kept, it would hide a start that fails before vLLM runs: like an unloaded unit, that has no started_at.
+            stopped_cleanly = state is InstanceState.STOPPED and container.status != "stopping"
+            if stopped_cleanly or container.started_at != run.started_at or (given_up and not over):
                 del self._ended[key]
 
     def _state_of(self, container: Container, probe: Probe | None, ever_ready: bool) -> InstanceState:
@@ -753,9 +756,11 @@ class ServerWatch:
         # Known and stopped: still there, whatever its name, even with no ExecStart (a bad setting, masked).
         if confirmed is not None and not running:
             return info.argv, confirmed, None
-        if "vllm" not in info.name.lower() or not running:
+        # A wrapper script is looked into only when its name says vLLM. A unit that runs without an ExecStart always
+        # is: systemd couldn't read its file again after it was started.
+        if confirmed is None and (not running or (info.argv and "vllm" not in info.name.lower())):
             return None
-        # A wrapper script: whether it runs vLLM, or a container, shows only in its processes.
+        # Whether it runs vLLM, or a container, shows only in its processes.
         command = cgroup_command(info.control_group)
         processes = parse_processes((await shell.run(command)).stdout) if command is not None else []
         if any(docker_wrapped(argv) for _, argv in processes):

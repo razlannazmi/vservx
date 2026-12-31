@@ -540,6 +540,12 @@ class SystemdHost:
         self.shown: list[str] = []
         # `show` stops after this many blocks, as when systemctl dies partway.
         self.show_cut: int | None = None
+        # Every start, stop, restart, kill and daemon-reload, as given; and whether the unit file is newer than
+        # what systemd loaded.
+        self.acted: list[str] = []
+        self.needs_reload = False
+        # What `show` holds once something is killed.
+        self.killed: str | None = None
 
     def _systemctl(self, command: str) -> tuple[str, str, int]:
         words = shlex.split(command.removeprefix("TZ=UTC LC_ALL=C ").split(" | ", 1)[0])
@@ -565,6 +571,13 @@ class SystemdHost:
     def __call__(self, command: str, stdin: str) -> tuple[str, str, int]:
         if command == "hostname":
             return "gpu-7\n", "", 0
+        if " --no-ask-password " in command:
+            self.acted.append(command)
+            if " kill " in command and self.killed is not None:
+                self.show = self.killed
+            return "", "", 0
+        if " show -p NeedDaemonReload " in command:
+            return f"NeedDaemonReload={'yes' if self.needs_reload else 'no'}\n", "", 0
         if command.startswith(("systemctl ", "TZ=UTC LC_ALL=C systemctl ")):
             return self._systemctl(command)
         if command.startswith("cg="):

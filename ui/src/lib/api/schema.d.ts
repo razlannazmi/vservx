@@ -783,6 +783,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/redeploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Redeploy
+         * @description What redeploying the instance would do, read from the server now. Changes nothing.
+         *
+         *     - 404 for an instance vservx doesn't see on the server.
+         *     - 409 when it can't be redeployed now; `detail` says why.
+         */
+        get: operations["check_redeploy_api_workspaces__workspace_id__servers__server_id__instances__name__redeploy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/{action}": {
         parameters: {
             query?: never;
@@ -1552,6 +1575,14 @@ export interface components {
         ProfileUpdate: {
             /** Name */
             name: string;
+        };
+        /**
+         * RedeployCheckRead
+         * @description What a redeploy would do, read from the server now.
+         */
+        RedeployCheckRead: {
+            /** Unit Changed */
+            unit_changed: boolean | null;
         };
         /**
          * RemovedInstanceRead
@@ -3873,6 +3904,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerWatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_redeploy_api_workspaces__workspace_id__servers__server_id__instances__name__redeploy_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeployCheckRead"];
                 };
             };
             /** @description Validation Error */

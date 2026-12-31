@@ -14,6 +14,13 @@ class ActionAsk(BaseModel):
     fingerprint: str | None = None
 
 
+class RedeployCheckRead(BaseModel):
+    """What a redeploy would do, read from the server now."""
+
+    # Whether the unit's file changed since systemd loaded it. Null when systemd doesn't say.
+    unit_changed: bool | None
+
+
 class ActionRead(BaseModel):
     """An instance's running or latest action."""
 

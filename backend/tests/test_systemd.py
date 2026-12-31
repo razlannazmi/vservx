@@ -46,6 +46,7 @@ def test_parse_show():
     ("activating", "auto-restart", "exit-code", ("restarting", None, False)),
     ("failed", "failed", "oom-kill", ("dead", 137, True)),
     ("inactive", "dead", "success", ("exited", 0, False)),
+    ("deactivating", "stop-sigterm", "success", ("stopping", None, False)),
 ])
 def test_systemd_state(active, sub, result, expected):
     info = UnitInfo(

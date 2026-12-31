@@ -71,7 +71,7 @@
   // "password", or a saved key's id.
   let signsIn = $state(PASSWORD);
   let password = $state("");
-  // Used only to run docker through sudo.
+  // Used only to run docker, and systemctl for actions, through sudo.
   let sudoPassword = $state("");
   let removeSudoPassword = $state(false);
   let jump = $state(DIRECT);
@@ -386,7 +386,7 @@
               class="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
               transition:slide={{ duration: duration(150), easing: easeOut }}
             >
-              Only if Docker needs it.
+              Only if Docker needs it, or actions on systemd services do.
             </p>
           {/if}
           <Input
@@ -456,7 +456,7 @@
               {#if actionsReset}
                 Turns off, because this server's address, user or route changed. Turn it on again after saving.
               {:else}
-                Let operators start, stop, restart and force kill this server's instances.
+                Let operators start, stop, restart, force kill and redeploy this server's instances.
                 {#if !canAllow && !server.allow_actions}
                   {kind === "this_machine" ? "An app admin" : "The workspace's owner"} can turn it on.
                 {/if}

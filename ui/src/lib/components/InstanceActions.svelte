@@ -5,6 +5,7 @@
   import { ACTION_LABELS, confirmation } from "$lib/actions";
   import { api, errorMessage, type InstanceAction, type WatchedInstanceRead } from "$lib/api/client";
   import ConfirmDialog from "$lib/components/ConfirmDialog.svelte";
+  import RedeployDialog from "$lib/components/RedeployDialog.svelte";
   import { Button, buttonVariants } from "$lib/components/ui/button/index.js";
   import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 
@@ -32,6 +33,7 @@
   type Asking = { action: InstanceAction; container: string; title: string; message: string; confirmLabel: string };
 
   const BUTTONS: InstanceAction[] = ["start", "restart", "stop"];
+  const MENU: InstanceAction[] = ["kill", "redeploy"];
 
   let shown = $state.raw<InstanceAction[]>([]);
   let asking = $state.raw<Asking | null>(null);
@@ -45,6 +47,7 @@
   });
 
   const buttons = $derived(BUTTONS.filter((action) => shown.includes(action)));
+  const menu = $derived(MENU.filter((action) => shown.includes(action)));
   const off = $derived(running || sending);
 
   function press(action: InstanceAction) {
@@ -58,6 +61,18 @@
 
   // A refusal is shown and the question closes: it was about an instance that has changed since.
   async function send(action: InstanceAction, container: string) {
+    const refusal = await post(action, container);
+    if (refusal) toast.error(refusal);
+  }
+
+  // Redeploy's own dialog stays open with the refusal.
+  async function redeploy(container: string) {
+    const refusal = await post("redeploy", container);
+    if (refusal) throw new Error(refusal);
+  }
+
+  /** Start the action. Returns why it was refused; null once it's running. */
+  async function post(action: InstanceAction, container: string): Promise<string | null> {
     sending = true;
     try {
       const { error } = await api.POST(
@@ -70,11 +85,11 @@
           body: { container_id: container },
         },
       );
-      if (error) toast.error(errorMessage(error, `Couldn't ${ACTION_LABELS[action].toLowerCase()} it`));
       await onacted();
+      return error ? errorMessage(error, `Couldn't ${ACTION_LABELS[action].toLowerCase()} it`) : null;
     } catch {
       // No answer: the request may have arrived all the same.
-      toast.error("Couldn't reach vservx. Check the instance's state before trying again.");
+      return "Couldn't reach vservx. Check the instance's state before trying again.";
     } finally {
       sending = false;
     }
@@ -86,7 +101,7 @@
     {#each buttons as action (action)}
       <Button size="sm" variant="outline" disabled={off} onclick={() => press(action)}>{ACTION_LABELS[action]}</Button>
     {/each}
-    {#if shown.includes("kill")}
+    {#if menu.length > 0}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger
           class={buttonVariants({ variant: "outline", size: "icon-sm" })}
@@ -96,7 +111,9 @@
           <EllipsisIcon />
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={() => press("kill")}>{ACTION_LABELS.kill}…</DropdownMenu.Item>
+          {#each menu as action (action)}
+            <DropdownMenu.Item onSelect={() => press(action)}>{ACTION_LABELS[action]}…</DropdownMenu.Item>
+          {/each}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     {/if}
@@ -105,11 +122,23 @@
 
 {#if asking}
   {@const question = asking}
-  <ConfirmDialog
-    bind:open={confirming}
-    title={question.title}
-    message={question.message}
-    confirmLabel={question.confirmLabel}
-    onConfirm={() => send(question.action, question.container)}
-  />
+  {#if question.action === "redeploy"}
+    <RedeployDialog
+      bind:open={confirming}
+      {workspaceId}
+      {serverId}
+      {instance}
+      title={question.title}
+      message={question.message}
+      onConfirm={() => redeploy(question.container)}
+    />
+  {:else}
+    <ConfirmDialog
+      bind:open={confirming}
+      title={question.title}
+      message={question.message}
+      confirmLabel={question.confirmLabel}
+      onConfirm={() => send(question.action, question.container)}
+    />
+  {/if}
 {/if}
