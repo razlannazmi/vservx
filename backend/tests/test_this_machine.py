@@ -68,6 +68,15 @@ def test_operator_can_rename_but_not_set_sudo_password(api, client, w, member_he
     assert r.status_code == 403
 
 
+def test_only_app_admin_allows_actions_on_this_machine(api, client, w, member_headers):
+    path = f"{w}/servers/{api.post(f'{w}/servers', json=THIS).json()['id']}"
+    headers = member_headers(WorkspaceRole.OPERATOR)
+    assert client.patch(path, json={"allow_actions": True}, headers=headers).status_code == 403
+    assert api.patch(path, json={"allow_actions": True}).json()["allow_actions"] is True
+    r = client.patch(path, json={"allow_actions": False}, headers=headers)
+    assert r.status_code == 200 and r.json()["allow_actions"] is False
+
+
 def test_handover_to_non_admin_refused(api, w, db, member_headers):
     api.post(f"{w}/servers", json=THIS)
     member_headers(WorkspaceRole.OPERATOR)

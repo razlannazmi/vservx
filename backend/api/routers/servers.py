@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.auth import CurrentUserDep, WorkspaceAccess, WorkspaceAccessDep, require_operator, workspace_access
 from api.config import get_settings
 from api.db.deps import SessionDep
-from api.enums import ServerKind, UserRole
+from api.enums import ServerKind, UserRole, WorkspaceRole
 from api.history.audit import changed_fields, record_audit
 from api.history.deps import HistoryDep
 from api.models import Server, User
@@ -26,10 +26,10 @@ from api.service.servers import (
     can_see_this_machine,
     check_links,
     count_servers_behind,
-    forget_untested_passwords,
     has_this_machine,
     owner_is_admin,
     require_retyped,
+    reset_untested_behind,
     server_from_create,
 )
 from api.ssh.config_import import parse_ssh_config
@@ -41,8 +41,8 @@ router = APIRouter(prefix="/workspaces/{workspace_id}/servers", tags=["servers"]
 # Stored credentials give shell access to the server, so only operators and the owner add or change them.
 _operator_only = [Depends(require_operator)]
 
-# What server.edit names when it changes; the request-lines switch has its own action.
-_EDITED_FIELDS = tuple(name for name in ServerUpdate.model_fields if name != "keep_request_logs")
+# What server.edit names when it changes; these two switches have their own actions.
+_EDITED_FIELDS = tuple(name for name in ServerUpdate.model_fields if name not in ("keep_request_logs", "allow_actions"))
 
 
 async def get_server_or_404(session: AsyncSession, access: WorkspaceAccess, server_id: int) -> Server:
@@ -74,6 +74,13 @@ async def _check_can_hold_this_machine(session: AsyncSession, user: User, worksp
                             detail="This machine can only be in a workspace whose owner is an app admin")
     if await has_this_machine(session, workspace_id):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This workspace already has this machine")
+
+
+def _audit_switched_off(request: Request, user: User, access: WorkspaceAccess, servers: Sequence[Server]) -> None:
+    """Record that a change of machine turned these servers' actions off."""
+    for server in servers:
+        record_audit(request, "server.allow_actions", user=user, workspace=access.workspace, server=server,
+                     target=server.name, detail={"allow": False})
 
 
 @router.get("", response_model=list[ServerRead])
@@ -156,7 +163,8 @@ async def accept_server_host_key(
     try:
         if data.fingerprint != server.host_key_fingerprint:
             require_retyped(server, retyped, "The host key changed")
-        await accept_host_key(session, server, data.fingerprint, get_settings().ssh_connect_timeout, retyped)
+        switched_off = await accept_host_key(session, server, data.fingerprint, get_settings().ssh_connect_timeout,
+                                             retyped)
     except HostKeyMismatch:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="The server is presenting a different key than the one you approved") from None
@@ -166,6 +174,7 @@ async def accept_server_host_key(
         raise _unprocessable(exc) from None
     record_audit(request, "server.accept_host_key", user=user, workspace=access.workspace, server=server,
                  target=server.name, detail={"fingerprint": data.fingerprint})
+    _audit_switched_off(request, user, access, switched_off)
     return server
 
 
@@ -182,20 +191,26 @@ async def update_server(
     server = await get_server_or_404(session, access, server_id)
     kind = data.kind or server.kind
     if ServerKind.THIS_MACHINE in (kind, server.kind):
-        # Operators may rename this machine and switch its request lines; anything else about it is for app admins.
-        if data.model_fields_set - {"name", "keep_request_logs"}:
+        # Operators may rename this machine, switch its request lines and turn its actions off; anything else about
+        # it is for app admins.
+        if data.model_fields_set - {"name", "keep_request_logs", "allow_actions"}:
             _require_app_admin(user)
         if kind is ServerKind.THIS_MACHINE and server.kind is not ServerKind.THIS_MACHINE:
             await _check_can_hold_this_machine(session, user, access.workspace.id)
-    kept_requests = server.keep_request_logs
+    kept_requests, allowed_actions = server.keep_request_logs, server.allow_actions
+    if data.allow_actions and not allowed_actions:
+        if kind is ServerKind.THIS_MACHINE:
+            _require_app_admin(user)
+        elif access.role is not WorkspaceRole.OWNER:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                                detail="Only the workspace's owner can allow actions")
     before = {name: getattr(server, name) for name in _EDITED_FIELDS}
     try:
         maybe_another_machine = apply_server_update(server, data)
         await check_links(session, server)
     except ValueError as exc:
         raise _unprocessable(exc) from None
-    if maybe_another_machine:
-        await forget_untested_passwords(session, server)
+    switched_off = await reset_untested_behind(session, server) if maybe_another_machine else []
     await session.commit()
     if fields := changed_fields(before, server):
         record_audit(request, "server.edit", user=user, workspace=access.workspace, server=server,
@@ -203,6 +218,10 @@ async def update_server(
     if kept_requests != server.keep_request_logs:
         record_audit(request, "server.request_lines", user=user, workspace=access.workspace, server=server,
                      target=server.name, detail={"keep": server.keep_request_logs})
+    if allowed_actions != server.allow_actions:
+        record_audit(request, "server.allow_actions", user=user, workspace=access.workspace, server=server,
+                     target=server.name, detail={"allow": server.allow_actions})
+    _audit_switched_off(request, user, access, switched_off)
     if kept_requests and not server.keep_request_logs:
         # Switched off: the request lines already stored go too.
         history.forget_request_lines(server.uid)

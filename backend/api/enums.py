@@ -138,3 +138,35 @@ class InstanceState(StrEnum):
     PAUSED = "paused"
     # vservx has no way to reach the instance's port.
     UNREACHABLE = "unreachable"
+
+
+class InstanceAction(StrEnum):
+    """What an operator can do to an instance."""
+
+    START = "start"
+    STOP = "stop"
+    RESTART = "restart"
+    KILL = "kill"
+    REDEPLOY = "redeploy"
+
+
+class ActionResult(StrEnum):
+    """How an action ended, or that it's still running."""
+
+    RUNNING = "running"
+    OK = "ok"
+    FAILED = "failed"
+    # vservx stopped while it ran, so how it ended isn't known.
+    INTERRUPTED = "interrupted"
+
+
+class ActionsOff(StrEnum):
+    """Why none of a server's instances offers an action."""
+
+    # VSERVX_ACTIONS_ENABLED is false.
+    DISABLED = "disabled"
+    # This machine, seen from inside vservx's container.
+    READ_ONLY = "read_only"
+    # The server's Allow actions switch is off.
+    NOT_ALLOWED = "not_allowed"
+    NOT_CONNECTED = "not_connected"

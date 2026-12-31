@@ -27,11 +27,13 @@ vservx watches every saved server that has passed a connection test, all the tim
 - **`nvidia-smi`** for the GPU panel. Optional.
 - **SSH TCP forwarding** (`AllowTcpForwarding`, on by default) **or `curl`** on the server, to reach vLLM's port from the server's own side. vLLM's port never needs to be exposed.
 
-**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line, and only `docker ps`, `docker inspect` and `docker logs` ever run through sudo. The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
+**Docker through sudo.** If your user can't run `docker` directly, vservx tries `sudo -n docker`, then `sudo` with a password: the server's sign-in password, or the sudo password in its settings for servers that sign in with a key. The password goes to sudo on standard input, never on a command line, and only docker runs through sudo: `docker ps`, `inspect` and `logs` for watching, and `start`, `stop`, `restart` and `kill` when someone uses an [action](#actions). The safer setup is a sudoers rule that lets your user run only docker without a password, which vservx picks up by itself:
 
 ```
 <user> ALL=(root) NOPASSWD: /usr/bin/docker
 ```
+
+Being able to run docker is still root on that server, through this rule or the `docker` group: a container can mount the whole disk. Treat the account vservx signs in with that way.
 
 **Which servers are watched.** Servers marked "jump host only" aren't searched. A server is watched only once a connection test has recorded its host key (and its jump hosts'), so vservx never starts trusting a key in the background. A rejected sign-in stops the watching until the server's settings change or a connection test passes, instead of retrying a wrong password.
 
@@ -82,6 +84,18 @@ An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `
 - **System services' output.** Reading a system service's journal needs the signed-in user to be in the `systemd-journal` group (or `adm` on some distributions), without sudo. A user service's journal is usually readable by its own user. The server's watch says when the group is missing. For [Run in Docker](#run-in-docker), mount the host's journal and add the group's number.
 - **Docker log drivers.** Docker can read a container's output only with a log driver that keeps it locally (`json-file`, `local` or `journald`). The instance says so when its driver doesn't.
 
+### Actions
+Operators can start, stop, restart and force kill a Docker container that runs vLLM, from the instance's page. Actions are off until the workspace's owner turns on **Allow actions** in the server's settings.
+
+- **The switch.** Only the owner can turn it on; for [This machine](#this-machine), only an app admin. Any operator can turn it off. It turns itself off when the server may be another machine or user from then on: its address, sign-in user or kind changes, another host key is accepted, or, for a server that was never tested, the route through its jump hosts changes.
+- **What each does.** Start, Stop, Restart and Force kill run `docker start`, `stop`, `restart` and `kill` on the container. Stop gives vLLM Docker's stop time (10 seconds by default) to finish. Force kill ends it at once, for when Stop doesn't work.
+- **Asking first.** Everything but Start asks, naming the instance, its model, its server and how many requests will be cut off.
+- **Stop lasts until something starts it.** A container with `restart: always` starts again when Docker or the server restarts.
+- **One at a time.** An instance takes one action at a time. Everyone who can see the server sees what's running, who started it, and that it failed. Only operators and owners see a failed command's output, with secrets masked as in [Logs](#logs).
+- **What's recorded.** The database gets a row for every action before it runs: who, which instance, and how it ended. With a [history store](#history-store), the audit gets an entry when it ends.
+- **Time limit.** After 120 seconds (`VSERVX_ACTION_TIMEOUT_SECONDS`) an action is reported as failed, and vservx stops waiting. The command may still finish on the server, and the instance's state shows it when it does.
+- **Keeping vservx read-only.** With `VSERVX_ACTIONS_ENABLED=false`, nobody can act on any server, whatever its switch says.
+
 ### Snapshots
 vservx remembers how each vLLM container or systemd service was launched, so one that's gone can be started again and a redeploy can be traced. Open them with **Snapshots** in the server's header, or the history icon on an Instances row.
 
@@ -100,7 +114,7 @@ vservx remembers how each vLLM container or systemd service was launched, so one
 - **The sign-up switch:** an admin can close sign-up under Admin → Accounts. The sign-in page then has no "Create an account" link.
 - **Admin or member:** admins approve sign-ups, make or remove admins, disable accounts and set new passwords, see every workspace and change its owner, and run database upgrades. Everyone else is a member. vservx always keeps at least one active admin.
 - **Sessions:** signing in to the web app sets an HttpOnly session cookie that lasts 7 days (`VSERVX_ACCESS_TOKEN_MINUTES`). Changing your password signs out your other sessions, and Account → Sign out everywhere signs out all of them, this one included. API clients can use the bearer token from `POST /api/auth/login` instead.
-- **Audit:** with a [history store](#history-store), vservx records who did what: sign-ins, including failed and refused ones; sign-ups, password changes and Sign out everywhere; admins' changes to accounts and sign-up; workspace, member, server, saved key and threshold changes; and database upgrades. Each entry keeps the time, the account's name and email, the address it came from, and which fields or settings changed, never their values: no passwords, keys or other secrets. A failed sign-in names the account only when the email belongs to one, and otherwise says "unknown account" without keeping what was typed. Admins read every entry under Admin → Audit, and vservx's own log under Admin → Logs. A workspace's owner reads its entries on the workspace's Activity page.
+- **Audit:** with a [history store](#history-store), vservx records who did what: sign-ins, including failed and refused ones; sign-ups, password changes and Sign out everywhere; admins' changes to accounts and sign-up; workspace, member, server, saved key and threshold changes; actions on instances; and database upgrades. Each entry keeps the time, the account's name and email, the address it came from, and which fields or settings changed, never their values: no passwords, keys or other secrets. A failed sign-in names the account only when the email belongs to one, and otherwise says "unknown account" without keeping what was typed. Admins read every entry under Admin → Audit, and vservx's own log under Admin → Logs. A workspace's owner reads its entries on the workspace's Activity page.
 - **Password guessing:** after 20 failed sign-ins from one address within 15 minutes, or 100 for one email from any number of addresses, sign-in answers 429 until the oldest of them is 15 minutes old, without checking the password. Sign-up allows 5 requests per address per hour. The counts are kept in memory, so a restart clears them. Behind a reverse proxy on another machine, give `vservx serve --forwarded-allow-ips` the proxy's address ([Run in production](#run-in-production)); otherwise every client counts as the proxy.
 
 ### Workspaces
@@ -112,6 +126,8 @@ Servers and saved keys belong to a workspace, and only its members see them. Any
 | See servers, saved keys (never the key itself), members and test results | ✓ | ✓ | ✓ |
 | Test a saved server's connection | ✓ | ✓ | ✓ |
 | Add, edit and delete servers and saved keys; accept a changed host key | | ✓ | ✓ |
+| Start, stop, restart and force kill instances, where the owner allows it | | ✓ | ✓ |
+| Allow actions on a server | | | ✓ |
 | Add and remove members, and change their roles | | | ✓ |
 | Rename the workspace, hand it to another member, delete it | | | ✓ |
 | Leave the workspace | ✓ | ✓ | after handing it over |
@@ -226,7 +242,7 @@ From the repo root:
 docker compose up -d
 ```
 
-This builds the image and starts two services: vservx, and a read-only proxy for the Docker socket. vservx listens on `127.0.0.1:5325` of the host (`network_mode: host`), runs as a non-root user (uid 10001), and keeps its data in the `vservx-data` volume at `/data` (`VSERVX_DATA_DIR`). On first start it prints the generated admin password to the container's log: `docker compose logs vservx`. Then add the host as a [This machine](#this-machine) server.
+This builds the image and starts two services: vservx, and a read-only proxy for the Docker socket. vservx listens on `127.0.0.1:5325` of the host (`network_mode: host`), runs as a non-root user (uid 10001), and keeps its data in the `vservx-data` volume at `/data` (`VSERVX_DATA_DIR`). On first start it prints the generated admin password to the container's log: `docker compose logs vservx`. Then add the host as a [This machine](#this-machine) server. From a container, vservx can only read This machine: [actions](#actions) stay off there, whatever the switch says.
 
 Each part of `compose.yaml` is optional. Without one, vservx still runs and says what's missing.
 
@@ -292,6 +308,14 @@ Settings come from `VSERVX_*` environment variables or a `.env` file in the dire
 | `VSERVX_HISTORY_POINTS` | `720` | Points a chart read returns when it doesn't ask for a number |
 | `VSERVX_HISTORY_MAX_POINTS` | `2000` | Most points a chart read may ask for |
 | `VSERVX_WATCH_CONCURRENCY` | `8` | Most servers doing SSH work at the same moment |
+
+Those for [actions](#actions):
+
+| Setting | Default | |
+|---|---|---|
+| `VSERVX_ACTIONS_ENABLED` | `true` | `false` keeps vservx read-only on every server |
+| `VSERVX_ACTION_TIMEOUT_SECONDS` | `120` | The longest a start, stop, restart or force kill may take |
+| `VSERVX_ACTION_OUTPUT_LINES` | `20` | Lines kept from a failed action's output |
 
 Local data lives in `~/.config/vservx/` (override with `VSERVX_DATA_DIR`). This directory is the one thing to back up, and the one volume to mount when running in Docker:
 

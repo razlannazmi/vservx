@@ -59,6 +59,9 @@ export type AuditEntryRead = Schemas["AuditEntryRead"];
 export type AuditPageRead = Schemas["AuditPageRead"];
 export type AppLogEntryRead = Schemas["AppLogEntryRead"];
 export type AppLogPageRead = Schemas["AppLogPageRead"];
+export type ActionRead = Schemas["ActionRead"];
+export type ActionsOff = Schemas["ActionsOff"];
+export type InstanceAction = Schemas["InstanceAction"];
 
 const listeners = new Set<(signal: ApiSignal) => void>();
 

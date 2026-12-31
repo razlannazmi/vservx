@@ -158,10 +158,12 @@ async def probe_docker(runner: CommandRunner, sudo_password: str | None) -> tupl
     return _cant(with_password.stderr), None
 
 
-async def run_docker(runner: CommandRunner, access: DockerAccess, args: str, sudo_password: str | None) -> CommandResult:
-    """Run `docker <args>` the way the probe found works."""
+async def run_docker(runner: CommandRunner, access: DockerAccess, args: str, sudo_password: str | None,
+                     timeout: float | None = None) -> CommandResult:
+    """Run `docker <args>` the way the probe found works, within `timeout` when it's given."""
     stdin = sudo_password + "\n" if access.prefix == _SUDO_WITH_PASSWORD and sudo_password else None
-    return await runner.run(f"{access.prefix} {args}", stdin)
+    command = f"{access.prefix} {args}"
+    return await (runner.run(command, stdin) if timeout is None else runner.run(command, stdin, timeout))
 
 
 @dataclass(frozen=True)

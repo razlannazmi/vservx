@@ -1,14 +1,24 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { fly } from "svelte/transition";
-  import { api, type ThresholdMetric, type ThresholdRead, type UsagePointRead, type WatchedInstanceRead } from "$lib/api/client";
+  import {
+    api,
+    type ActionRead,
+    type ThresholdMetric,
+    type ThresholdRead,
+    type UsagePointRead,
+    type WatchedInstanceRead,
+  } from "$lib/api/client";
   import { missedReadings, shortNumber, thresholdState, type Marker, type SeriesColor, type SeriesSpec } from "$lib/chart";
   import type { Dashboard } from "$lib/charts/dashboard.svelte";
+  import ActionNotice from "$lib/components/ActionNotice.svelte";
   import PanelGrid from "$lib/components/charts/PanelGrid.svelte";
+  import InstanceActions from "$lib/components/InstanceActions.svelte";
   import InstanceLogs from "$lib/components/InstanceLogs.svelte";
   import StatPanel from "$lib/components/charts/StatPanel.svelte";
   import ThresholdDialog from "$lib/components/charts/ThresholdDialog.svelte";
   import TimeSeriesPanel from "$lib/components/charts/TimeSeriesPanel.svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
   import { degradedNotice, history, isoTime, LONG_RANGE_POLL_MS, markerLabel, reachesBack } from "$lib/history.svelte";
   import { MARKER_WINDOW_MS } from "$lib/logs";
   import { every } from "$lib/poll";
@@ -34,6 +44,8 @@
   // - With a history store, the instance's state changes are markers on the panels. Clicking one opens
   //   Logs, with the window around it.
   // - `view` picks Charts or Logs; Logs is there whatever the instance's state, a crash's lines most of all.
+  // - `action` is its running or latest action. Operators get the buttons, or `offNotice` where there are none;
+  //   `onallow`, given to whoever may turn actions on, opens the server's settings.
   let {
     workspaceId,
     serverId,
@@ -41,6 +53,10 @@
     instance,
     operator,
     dashboard,
+    action,
+    offNotice,
+    onallow,
+    onacted,
     view = $bindable("charts"),
   }: {
     workspaceId: number;
@@ -49,6 +65,10 @@
     instance: WatchedInstanceRead;
     operator: boolean;
     dashboard: Dashboard;
+    action: ActionRead | null;
+    offNotice: string | null;
+    onallow?: () => void;
+    onacted: () => Promise<void>;
     view?: "charts" | "logs";
   } = $props();
 
@@ -292,15 +312,38 @@
 
 {#key key}
   <div class="space-y-3" in:fly={{ y: 8, duration: duration(200), easing: easeOut }}>
-    <p class="flex items-center gap-1.5 text-sm">
-      <span
-        class="size-2 shrink-0 rounded-full {TONE_DOT[INSTANCE_TONE[instance.state]]}
-               {instance.state === 'starting' ? 'motion-safe:animate-pulse' : ''}"
-        aria-hidden="true"
-      ></span>
-      <span class="font-medium">{INSTANCE_WORDS[instance.state]}</span>
-      <span class="text-muted-foreground">· {instanceSince(instance)}</span>
-    </p>
+    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <p class="flex items-center gap-1.5 text-sm">
+        <span
+          class="size-2 shrink-0 rounded-full {TONE_DOT[INSTANCE_TONE[instance.state]]}
+                 {instance.state === 'starting' ? 'motion-safe:animate-pulse' : ''}"
+          aria-hidden="true"
+        ></span>
+        <span class="font-medium">{INSTANCE_WORDS[instance.state]}</span>
+        <span class="text-muted-foreground">· {instanceSince(instance)}</span>
+      </p>
+      {#if operator}
+        <InstanceActions
+          {workspaceId}
+          {serverId}
+          {serverName}
+          {instance}
+          running={action?.result === "running"}
+          {onacted}
+        />
+      {/if}
+    </div>
+    {#if action}
+      <ActionNotice {action} {instance} />
+    {/if}
+    {#if operator && offNotice}
+      <p class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+        {offNotice}
+        {#if onallow}
+          <Button size="xs" variant="outline" onclick={onallow}>Turn them on</Button>
+        {/if}
+      </p>
+    {/if}
     <p class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       <span class="font-mono font-medium break-all text-foreground">{instance.model ?? "—"}</span>
       {#if instance.source === "docker"}

@@ -1,0 +1,63 @@
+import { expect, test } from "vitest";
+import { actionLine, confirmation, offNotice } from "$lib/actions";
+import type { ActionRead, WatchedInstanceRead } from "$lib/api/client";
+import { clockTime } from "$lib/format";
+
+const at = (minutes: number) => new Date(Date.UTC(2026, 11, 30, 14, minutes)).toISOString();
+const now = new Date(at(10));
+const stop = {
+  source: "docker",
+  name: "v",
+  action: "stop",
+  by: "Razlan",
+  started_at: at(9),
+  ended_at: null,
+  result: "running",
+  message: null,
+} as ActionRead;
+const ready = {
+  name: "v",
+  source: "docker",
+  state: "ready",
+  model: "org/M",
+  started_at: at(0),
+  usage: { running: 12, waiting: 3 },
+} as WatchedInstanceRead;
+
+test("actionLine says what's running, what ended it, and what failed", () => {
+  expect(actionLine(stop, ready, now)?.text).toBe("Stopping… · started by Razlan 1 min ago");
+  const ok = { ...stop, result: "ok", ended_at: at(9) } as ActionRead;
+  expect(actionLine(ok, { ...ready, state: "stopped" }, now)?.text).toBe(`Stopped by Razlan at ${clockTime(at(9))}`);
+  expect(actionLine(ok, ready, now)).toBeNull();
+  // Started and stopped again since, by someone else.
+  expect(actionLine(ok, { ...ready, state: "stopped", started_at: at(10) }, now)).toBeNull();
+  const failed = { ...ok, result: "failed" } as ActionRead;
+  expect(actionLine(failed, ready, now)?.text).toBe(`Stop failed at ${clockTime(at(9))} (Razlan)`);
+  // Started since, so the failure is old news; with the container gone, it stays.
+  expect(actionLine(failed, { ...ready, started_at: at(10) }, now)).toBeNull();
+  expect(actionLine(failed, null, now)).not.toBeNull();
+});
+
+test("confirmation names the instance, model, server and what's cut off", () => {
+  expect(confirmation("restart", ready, "gpu-7")).toEqual({
+    title: "Restart v?",
+    message: "org/M on gpu-7. 12 requests running and 3 waiting will be cut off.",
+    confirmLabel: "Restart",
+  });
+  expect(confirmation("restart", { ...ready, usage: null }, "gpu-7").message).toBe("org/M on gpu-7.");
+  expect(confirmation("stop", { ...ready, usage: null }, "gpu-7").message).toBe(
+    "org/M on gpu-7. It stays stopped until something starts it.",
+  );
+});
+
+test("offNotice says who can turn actions on", () => {
+  expect(offNotice("not_allowed", { kind: "ssh" }, true)).toBe("Actions are off for this server.");
+  expect(offNotice("not_allowed", { kind: "ssh" }, false)).toBe(
+    "Actions are off for this server. The workspace's owner can turn them on.",
+  );
+  expect(offNotice("not_allowed", { kind: "this_machine" }, false)).toBe(
+    "Actions are off for this server. An app admin can turn them on.",
+  );
+  expect(offNotice("not_connected", { kind: "ssh" }, true)).toBeNull();
+  expect(offNotice(null, { kind: "ssh" }, true)).toBeNull();
+});

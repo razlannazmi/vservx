@@ -69,6 +69,11 @@ class Cleaned:
     skipped: int
 
 
+def strip_ansi(text: str) -> str:
+    """The text without terminal colour codes."""
+    return _ANSI.sub("", text)
+
+
 def mask(text: str, secrets: Sequence[str] = ()) -> str:
     """The text with every secret shape listed above replaced by its placeholder."""
     for secret in secrets:
@@ -117,7 +122,7 @@ def clean(lines: Sequence[RawLine], policy: CleanPolicy, previous_level: str | N
     dropped = 0
     level = previous_level
     for line in lines:
-        text = mask(_ANSI.sub("", line.text), policy.secrets)
+        text = mask(strip_ansi(line.text), policy.secrets)
         request = _REQUEST.search(text) is not None
         level = _level(line, text, level)
         if request and not policy.keep_requests:

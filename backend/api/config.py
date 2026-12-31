@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     history_max_points: PositiveInt = 2000
     # Most servers doing SSH work at the same moment.
     watch_concurrency: int = 8
+    # Instance actions (start, stop, restart, force kill, redeploy):
+    # - false keeps vservx read-only everywhere, whatever each server's Allow actions switch says
+    # - the longest a start, stop, restart or force kill may take
+    # - the same for a redeploy, which may pull an image
+    # - lines kept from a failed action's output
+    actions_enabled: bool = True
+    action_timeout_seconds: PositiveFloat = 120.0
+    redeploy_timeout_seconds: PositiveFloat = 1800.0
+    action_output_lines: PositiveInt = 20
     # The history store: a PostgreSQL database that keeps usage and GPU history, state changes,
     # model logs, the audit and vservx's own log. None: history stays in memory only.
     history_url: SecretStr | None = None

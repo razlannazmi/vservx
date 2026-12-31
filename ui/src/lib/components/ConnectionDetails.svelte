@@ -138,6 +138,9 @@
                 <Input id="accept-sudo-password" type="password" autocomplete="new-password" required bind:value={sudoPassword} />
               </div>
             {/if}
+            {#if changedServer?.allow_actions}
+              <p>Actions turn off for {changedName}, because they were allowed on the machine that was there before.</p>
+            {/if}
             {#if forgotten}
               <p>{forgotten}</p>
             {/if}

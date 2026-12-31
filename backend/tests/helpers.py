@@ -160,7 +160,7 @@ class FakeSSHD:
             return
         command = process.command or ""
         # Only these commands are given anything on stdin; waiting for EOF on others would hang.
-        stdin = await process.stdin.read() if command.startswith("sudo -S") or "-H @-" in command else ""
+        stdin = await process.stdin.read() if "sudo -S" in command or "-H @-" in command else ""
         answer = self.commands(command, stdin)
         stdout, stderr, status = await answer if inspect.isawaitable(answer) else answer
         process.stdout.write(stdout)
@@ -423,6 +423,11 @@ class DockerHost:
         self.logs: list[str] = []
         self.log_reads = 0
         self.logs_delay = 0.0
+        # The arguments of every start, stop, restart and kill; what they fail with, if they do; and how many
+        # seconds each takes to answer.
+        self.acted: list[str] = []
+        self.action_error: str | None = None
+        self.action_delay = 0.0
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -440,6 +445,15 @@ class DockerHost:
     def exit(self, container_id: str, code: int) -> None:
         """The container stopped with this exit code, without being restarted."""
         self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
+
+    def _act(self, args: str) -> tuple[str, str, int]:
+        self.acted.append(args)
+        if self.action_error is not None:
+            return "", self.action_error, 1
+        if args.split()[0] in ("stop", "kill"):
+            # vLLM that didn't end in time: Docker killed it.
+            self.exit(CONTAINER_ID, 137)
+        return f"{CONTAINER_ID}\n", "", 0
 
     def __call__(self, command: str, stdin: str) -> tuple[str, str, int] | Awaitable[tuple[str, str, int]]:
         if command == "hostname":
@@ -468,6 +482,9 @@ class DockerHost:
                 self.log_reads += 1
                 printed = "".join(line + "\n" for line in self.logs), "", 0
                 return _later(self.logs_delay, printed) if self.logs_delay else printed
+            if args.split()[0] in ("start", "stop", "restart", "kill"):
+                answer = self._act(args)
+                return _later(self.action_delay, answer) if self.action_delay else answer
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127

@@ -25,13 +25,14 @@ class CommandResult:
 
 
 class CommandRunner(Protocol):
-    async def run(self, command: str, stdin: str | None = None) -> CommandResult: ...
+    async def run(self, command: str, stdin: str | None = None, timeout: float | None = None) -> CommandResult: ...
 
 
 class ServerShell(Protocol):
-    """What watching a server needs: run a command there, and GET from a port on it."""
+    """What watching a server needs: run a command there, and GET from a port on it. `timeout` is for a
+    command that may take longer than the shell's own limit."""
 
-    async def run(self, command: str, stdin: str | None = None) -> CommandResult: ...
+    async def run(self, command: str, stdin: str | None = None, timeout: float | None = None) -> CommandResult: ...
 
     async def http_get(
         self, host: str, port: int, path: str, headers: Mapping[str, str] | None = None
@@ -181,8 +182,9 @@ class Shell:
         # Port forwarding is tried first; False once sshd refused it (AllowTcpForwarding no).
         self._forwarding = True
 
-    async def run(self, command: str, stdin: str | None = None) -> CommandResult:
-        completed = await asyncio.wait_for(self._connection.run(command, input=stdin, check=False), self._timeout)
+    async def run(self, command: str, stdin: str | None = None, timeout: float | None = None) -> CommandResult:
+        completed = await asyncio.wait_for(self._connection.run(command, input=stdin, check=False),
+                                           timeout or self._timeout)
         return CommandResult(
             exit_status=completed.exit_status if completed.exit_status is not None else -1,
             stdout=str(completed.stdout or ""),

@@ -137,11 +137,13 @@ def test_new_user_needs_sudo_password_again(api: TestClient, w: str, db: Db) -> 
     assert _stored(db, Server, server_id).host_key is not None
 
 
-def test_moved_jump_host_forgets_untested_passwords_behind_it(api: TestClient, w: str, db: Db) -> None:
+def test_moved_jump_host_resets_untested_servers_behind_it(api: TestClient, w: str, db: Db) -> None:
     jump = _behind(api, w, "jump", None)
     tested, untested = (_behind(api, w, name, jump, sudo_password="s3cret") for name in ("tested", "untested"))
     beyond_tested, beyond_untested = _behind(api, w, "a", tested), _behind(api, w, "b", untested)
     _pin_other_key(db, tested)
+    for server_id in (tested, untested):
+        api.patch(f"{w}/servers/{server_id}", json={"allow_actions": True})
 
     assert api.patch(f"{w}/servers/{jump}", json={"host": "10.6.6.6", "password": "typed"}).status_code == 200
 
@@ -150,6 +152,8 @@ def test_moved_jump_host_forgets_untested_passwords_behind_it(api: TestClient, w
     assert (kept[tested].password, kept[tested].sudo_password) == ("hunter2", "s3cret")
     assert kept[beyond_tested].password == "hunter2"
     assert (kept[untested].password, kept[untested].sudo_password, kept[beyond_untested].password) == (None, None, None)
+    # Actions were allowed on the machine that was there before.
+    assert (kept[tested].allow_actions, kept[untested].allow_actions) == (True, False)
 
 
 def test_password_read_before_jump_host_moved_is_not_sent_through_it(api: TestClient, w: str, db: Db) -> None:
@@ -351,6 +355,8 @@ def test_accepting_another_host_key_needs_passwords_again(api: TestClient, w: st
     server = sshd(password="pw")
     server_id = _server(api, w, server, password="old")
     untested = _behind(api, w, "untested", server_id)
+    for each in (server_id, untested):
+        api.patch(f"{w}/servers/{each}", json={"allow_actions": True})
     pinned = _pin_other_key(db, server_id)
     accept, body = f"{w}/servers/{server_id}/host-key/accept", {"fingerprint": server.host_key.get_fingerprint()}
 
@@ -361,6 +367,7 @@ def test_accepting_another_host_key_needs_passwords_again(api: TestClient, w: st
     assert api.post(accept, json=body | {"password": "pw"}).status_code == 200
     assert _stored(db, Server, server_id).password == "pw"
     assert _stored(db, Server, untested).password is None
+    assert not any(_stored(db, Server, each).allow_actions for each in (server_id, untested))
 
 
 def test_accepting_another_host_key_clears_unreadable_passwords(api: TestClient, w: str, sshd: Sshd, db: Db) -> None:

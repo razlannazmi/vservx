@@ -27,6 +27,12 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "server.delete": "Deleted a server",
   "server.accept_host_key": "Accepted a host key",
   "server.request_lines": "Switched request lines",
+  "server.allow_actions": "Switched actions",
+  "instance.start": "Started an instance",
+  "instance.stop": "Stopped an instance",
+  "instance.restart": "Restarted an instance",
+  "instance.kill": "Force killed an instance",
+  "instance.redeploy": "Redeployed an instance",
   "key.create": "Saved a key",
   "key.replace": "Changed a saved key",
   "key.delete": "Deleted a saved key",
@@ -36,7 +42,7 @@ export const AUDIT_ACTIONS: Record<string, string> = {
 
 // The actions done inside a workspace: what its owner's Activity page can filter by.
 export const WORKSPACE_ACTIONS = Object.keys(AUDIT_ACTIONS).filter((action) =>
-  ["workspace.", "member.", "server.", "key.", "threshold."].some((area) => action.startsWith(area)),
+  ["workspace.", "member.", "server.", "instance.", "key.", "threshold."].some((area) => action.startsWith(area)),
 );
 
 const REASONS: Record<string, string> = {
@@ -56,6 +62,7 @@ export function detailText(detail: Record<string, unknown>): string {
   if (Array.isArray(detail.fields)) parts.push(detail.fields.join(", "));
   if (typeof detail.role === "string") parts.push(`role ${detail.role}`);
   if (typeof detail.keep === "boolean") parts.push(onOff(detail.keep));
+  if (typeof detail.allow === "boolean") parts.push(onOff(detail.allow));
   if (typeof detail.signup_open === "boolean") parts.push(onOff(detail.signup_open));
   if (typeof detail.reason === "string") parts.push(REASONS[detail.reason] ?? detail.reason);
   if (typeof detail.fingerprint === "string") parts.push(detail.fingerprint);

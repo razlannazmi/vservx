@@ -33,8 +33,8 @@ class Server(Base):
     username: Mapped[str | None] = mapped_column(String(255))
     auth_type: Mapped[AuthType | None] = mapped_column(str_enum(AuthType))
     password: Mapped[str | None] = mapped_column(EncryptedString)
-    # Used only to run `docker ps`, `docker inspect` and `docker logs` through sudo. Without it,
-    # a password server's sign-in password is used.
+    # Used only to run docker through sudo, for watching and for actions. Without it, a password
+    # server's sign-in password is used.
     sudo_password: Mapped[str | None] = mapped_column(EncryptedString)
     # The saved key used for key auth; a key in use can't be deleted.
     ssh_key_id: Mapped[int | None] = mapped_column(ForeignKey("ssh_keys.id", ondelete="RESTRICT"), index=True)
@@ -44,6 +44,8 @@ class Server(Base):
     jump_only: Mapped[bool] = mapped_column(default=False)
     # Keep vLLM's per-request log lines, which can include the prompts users send. Off: they're dropped.
     keep_request_logs: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Operators may start, stop, restart, force kill and redeploy its instances. The owner turns it on.
+    allow_actions: Mapped[bool] = mapped_column(default=False, server_default=false())
     # OpenSSH public key line recorded on the first successful login; only this key is accepted after.
     host_key: Mapped[str | None] = mapped_column(Text)
     # When host_key was recorded; None for a key stored without a recorded date.

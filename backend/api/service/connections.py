@@ -14,7 +14,7 @@ from api.db.base import utcnow
 from api.enums import AuthType, ConnectionFailure
 from api.models import SavedKey, Server
 from api.schemas.connection import ConnectionTestResult, HopResult
-from api.service.servers import MAX_JUMP_HOSTS, forget_untested_passwords
+from api.service.servers import MAX_JUMP_HOSTS, reset_untested_behind
 from api.ssh.connect import Hop, connect_chain, fetch_host_key, run_connection_test
 from api.ssh.keys import InvalidKey, fingerprint_of, load_private_key
 from api.watch import local
@@ -164,9 +164,10 @@ async def _test_this_machine(server: Server, started: float, timeout: float) -> 
 
 
 async def accept_host_key(session: AsyncSession, server: Server, fingerprint: str, timeout: float,
-                          retyped: Mapping[str, str]) -> None:
+                          retyped: Mapping[str, str]) -> list[Server]:
     """Record the key the server presents now, if it's the one the admin approved, together with the
-    passwords typed again for it (by column name).
+    passwords typed again for it (by column name). Another key may mean another machine, so actions turn off;
+    returns the servers they turned off for.
 
     Jump hosts in front are connected with their usual checks; the server itself is only
     asked for its key, never logged in to.
@@ -188,8 +189,12 @@ async def accept_host_key(session: AsyncSession, server: Server, fingerprint: st
             raise ChainUnreachable(f"Can't reach {where}: {exc}") from None
     if fingerprint_of(presented) != fingerprint:
         raise HostKeyMismatch
+    switched_off = []
     if fingerprint != server.host_key_fingerprint:
-        await forget_untested_passwords(session, server)
+        switched_off = await reset_untested_behind(session, server)
+        if server.allow_actions:
+            server.allow_actions = False
+            switched_off.append(server)
         # Only what was typed for this key stays, also when the old passwords can't be decrypted.
         server.password = server.sudo_password = None
     for name, password in retyped.items():
@@ -197,3 +202,4 @@ async def accept_host_key(session: AsyncSession, server: Server, fingerprint: st
     server.host_key = presented
     server.host_key_recorded_at = utcnow()
     await session.commit()
+    return switched_off

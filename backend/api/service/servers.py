@@ -65,7 +65,9 @@ def apply_server_update(server: Server, update: ServerUpdate) -> bool:
 
     Raises ValueError, leaving the server unchanged, if the merged settings don't fit the server's
     kind, or a stored password would go to another machine or user.
+    Actions were allowed for the machine and user that were there before, so they turn off with either.
     """
+    allowed_actions = server.allow_actions
     fields = _reveal(update.model_dump(exclude_unset=True))
     kind = fields.get("kind", server.kind)
     # Switching kind starts the connection settings from scratch.
@@ -101,22 +103,30 @@ def apply_server_update(server: Server, update: ServerUpdate) -> bool:
     if new_address:
         server.host_key = None
         server.host_key_recorded_at = None
+    if forgotten and allowed_actions:
+        server.allow_actions = False
     return new_address or new_route
 
 
-async def forget_untested_passwords(session: AsyncSession, server: Server) -> None:
-    """Clear the stored passwords of servers reached through this one, now that it may be another machine.
+async def reset_untested_behind(session: AsyncSession, server: Server) -> list[Server]:
+    """Clear the stored passwords and turn off the actions of servers reached through this one, now that it may be
+    another machine. Returns the servers whose actions this turned off.
 
-    - A server with a recorded host key keeps its passwords: only that machine can get them.
+    - A server with a recorded host key keeps both: only that machine can answer for it.
     - Servers behind such a server keep theirs too, because the way to them is still proven.
     """
+    switched_off = []
     frontier = [server.id]
     while frontier:
         untested = list(await session.scalars(
             select(Server).where(Server.jump_server_id.in_(frontier), Server.host_key.is_(None))))
         for behind in untested:
             behind.password = behind.sudo_password = None
+            if behind.allow_actions:
+                behind.allow_actions = False
+                switched_off.append(behind)
         frontier = [behind.id for behind in untested]
+    return switched_off
 
 
 async def _jump_hosts_in_front(session: AsyncSession, server: Server) -> int:
