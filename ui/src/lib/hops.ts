@@ -1,6 +1,6 @@
 /**
  * The sign-in page's picture of what vservx does: a jump-host chain lights hop by hop, then the vLLM containers on
- * the last server turn up. The names, ports and states are the README's example, not real servers: nobody is signed
+ * the last server turn up. The names, ports and states are made up, not real servers: nobody is signed
  * in yet, so there is nothing real to show.
  */
 
