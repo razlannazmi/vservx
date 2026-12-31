@@ -30,6 +30,15 @@ def in_container(root: Path = Path("/")) -> bool:
     return (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
 
 
+def runs_as_service(root: Path = Path("/")) -> bool:
+    """True when systemd runs vservx as a service. Stopping it then ends every command it started here."""
+    try:
+        groups = (root / "proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    return any(group.rsplit("/", 1)[-1].endswith(".service") for group in groups)
+
+
 def container_hints(root: Path = Path("/")) -> dict[str, str]:
     """For each part of the host that vservx can't see from inside its container, what to change.
     Empty outside a container. Keys: docker, systemd, pid, gpus, journal."""

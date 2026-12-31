@@ -4,23 +4,26 @@ commands that do it, and what to say when they fail."""
 import asyncio
 import contextlib
 import shlex
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import asyncssh
 
 from api.config import Settings
 from api.enums import DockerStatus, InstanceAction, InstanceSource, InstanceState
 from api.history.clean import mask, strip_ansi
-from api.watch.docker import SUDO_NEEDS_TTY, SUDO_PASSWORD_REJECTED, DockerAccess, ImageDefaults, run_docker
+from api.watch.docker import SUDO_NEEDS_TTY, SUDO_PASSWORD_REJECTED, DockerAccess, run_docker
 from api.watch.frameworks import Container
 from api.watch.shell import CommandResult, ServerShell
 from api.watch.systemd import needs_reload_command, safe_unit
 
+if TYPE_CHECKING:
+    from api.watch.compose import ComposeSource
+
 LOST = "The connection to the server was lost; it may yet finish."
 NO_MESSAGE = "It failed without a message."
 NO_DOCKER = "vservx can't run docker on this server."
-NO_DOCKER_REDEPLOY = "vservx can't redeploy Docker containers."
 SYSTEMD_NEEDS_SUDO = ("This server needs sudo to control system services. Add the sudo password in the server's "
                       "settings, or allow the command in sudoers.")
 
@@ -66,8 +69,8 @@ class ActionTarget:
 
     container: Container
     state: InstanceState
-    # None when the image's own settings aren't known.
-    image: ImageDefaults | None
+    # What a redeploy uses, or why it can't. None for a systemd service, which redeploys from its unit file.
+    compose: "ComposeSource | str | None"
     # Masked wherever they appear in output.
     secrets: tuple[str, ...] = field(repr=False)
 
@@ -85,26 +88,43 @@ def offered(state: InstanceState, can_redeploy: bool) -> list[InstanceAction]:
     return [*_OFFERED[state], *([InstanceAction.REDEPLOY] if can_redeploy else [])]
 
 
-def actions_for(container: Container, state: InstanceState) -> list[InstanceAction]:
+def actions_for(target: ActionTarget) -> list[InstanceAction]:
     """What vservx can do to this instance now."""
-    if container.source is InstanceSource.DOCKER:
-        return offered(state, can_redeploy=False)
-    if not safe_unit(container.name):
-        return []
-    # It reads Stopped, but vLLM may still hold its GPU.
-    return [InstanceAction.KILL] if container.status == "stopping" else offered(state, can_redeploy=True)
+    container = target.container
+    if container.source is not InstanceSource.DOCKER:
+        if not safe_unit(container.name):
+            return []
+        # It reads Stopped, but vLLM may still hold its GPU.
+        if container.status == "stopping":
+            return [InstanceAction.KILL]
+    return offered(target.state, can_redeploy=not isinstance(target.compose, str))
 
 
 def failure_text(result: CommandResult, secrets: Sequence[str], lines: int) -> str:
     """The last lines a failed command printed, with secrets masked."""
     text = mask(strip_ansi(f"{result.stderr}\n{result.stdout}"), secrets)
     kept = [line.rstrip() for line in text.splitlines() if line.strip()]
-    return "\n".join(kept[-lines:]) or NO_MESSAGE
+    return "\n".join(kept[-lines:]).strip() or NO_MESSAGE
+
+
+async def attempt(command: Awaitable[CommandResult], limit: float) -> CommandResult | Outcome:
+    """The command's result, or how the action ends when the server didn't give one. `limit` is what the
+    message calls its time limit."""
+    try:
+        result = await command
+    except TimeoutError:
+        return Outcome(False, f"Still running after {limit:g} seconds; it may yet finish.", unsettled=True)
+    except asyncssh.ChannelOpenError as exc:
+        # The command never started.
+        return Outcome(False, f"Couldn't start the command: {exc.reason}")
+    except (asyncssh.Error, OSError):
+        return Outcome(False, LOST, unsettled=True)
+    return Outcome(False, LOST, unsettled=True) if result.exit_status == -1 else result
 
 
 async def run_action(host: ActionHost, target: ActionTarget, action: InstanceAction, settings: Settings) -> Outcome:
     """Run the action's commands, one after another, and wait for them up to its time limit. The first that
-    fails ends it."""
+    fails ends it. A container's redeploy has its own way: compose.redeploy."""
     container = target.container
     limit = (settings.redeploy_timeout_seconds if action is InstanceAction.REDEPLOY
              else settings.action_timeout_seconds)
@@ -112,30 +132,23 @@ async def run_action(host: ActionHost, target: ActionTarget, action: InstanceAct
     deadline = clock() + limit
     # Force killing a unit, once its stop was accepted: that goes on by itself, whatever becomes of the kill.
     stopping = False
-    try:
-        for args in _commands(container, action):
-            if container.source is InstanceSource.DOCKER:
-                if host.docker.prefix is None:
-                    return Outcome(False, host.docker.message or NO_DOCKER)
-                result = await run_docker(host.shell, host.docker, args, host.sudo.password, deadline - clock())
-            else:
-                user = container.source is InstanceSource.SYSTEMD_USER
-                result = await run_systemctl(host, args, user, deadline - clock())
-            if result.exit_status == -1:
-                return Outcome(False, LOST, unsettled=True)
-            if result.exit_status != 0:
-                if stopping and "not loaded" in result.stderr:
-                    break  # it has stopped already
-                return Outcome(False, failure_text(result, target.secrets, settings.action_output_lines),
-                               unsettled=stopping)
-            stopping = action is InstanceAction.KILL
-    except TimeoutError:
-        return Outcome(False, f"Still running after {limit:g} seconds; it may yet finish.", unsettled=True)
-    except asyncssh.ChannelOpenError as exc:
-        # The command never started.
-        return Outcome(False, f"Couldn't start the command: {exc.reason}", unsettled=stopping)
-    except (asyncssh.Error, OSError):
-        return Outcome(False, LOST, unsettled=True)
+    for args in _commands(container, action):
+        if container.source is InstanceSource.DOCKER:
+            if host.docker.prefix is None:
+                return Outcome(False, host.docker.message or NO_DOCKER)
+            command = run_docker(host.shell, host.docker, args, host.sudo.password, deadline - clock())
+        else:
+            user = container.source is InstanceSource.SYSTEMD_USER
+            command = run_systemctl(host, args, user, deadline - clock())
+        result = await attempt(command, limit)
+        if isinstance(result, Outcome):
+            return replace(result, unsettled=result.unsettled or stopping)
+        if result.exit_status != 0:
+            if stopping and "not loaded" in result.stderr:
+                break  # it has stopped already
+            return Outcome(False, failure_text(result, target.secrets, settings.action_output_lines),
+                           unsettled=stopping)
+        stopping = action is InstanceAction.KILL
     return Outcome(True)
 
 

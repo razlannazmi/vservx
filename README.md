@@ -99,17 +99,40 @@ An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `
 - **Docker log drivers.** Docker can read a container's output only with a log driver that keeps it locally (`json-file`, `local` or `journald`). The instance says so when its driver doesn't.
 
 ### Actions
-Operators can start, stop, restart and force kill any instance vservx watches, from the instance's page, and redeploy a systemd service. Actions are off until the workspace's owner turns on **Allow actions** in the server's settings.
+Operators can start, stop, restart and force kill any instance vservx watches, from the instance's page, and redeploy one that runs from a docker compose file or as a systemd service. Actions are off until the workspace's owner turns on **Allow actions** in the server's settings.
 
 - **The switch.** Only the owner can turn it on; for [This machine](#this-machine), only an app admin. Any operator can turn it off. It turns itself off when the server may be another machine or user from then on: its address, sign-in user or kind changes, another host key is accepted, or, for a server that was never tested, the route through its jump hosts changes.
 - **What each does.** Start, Stop, Restart and Force kill run `docker start`, `stop`, `restart` and `kill` on a container, or `systemctl start`, `stop`, `restart` and `kill -s SIGKILL` on a service. Stop gives vLLM time to finish: 10 seconds in Docker and 90 in systemd, unless the container or unit sets another. Force kill ends it at once, for when Stop doesn't work. A service that's still stopping reads Stopped and offers only Force kill.
-- **Redeploy** runs `systemctl daemon-reload`, then restarts the service, so it starts from its unit file as it is now. A plain Restart keeps using the file as systemd last loaded it. The dialog says whether the file changed since. The reload covers every unit file on the server: it restarts nothing else, but an edit to another service takes effect at that service's next restart.
+- **Redeploying a systemd service** runs `systemctl daemon-reload`, then restarts the service, so it starts from its unit file as it is now. A plain Restart keeps using the file as systemd last loaded it. The dialog says whether the file changed since. The reload covers every unit file on the server: it restarts nothing else, but an edit to another service takes effect at that service's next restart.
+- **Redeploying a compose container** replaces it with a new one, from its compose file as it is now. [How that works](#redeploying-a-compose-container) is described below.
 - **Asking first.** Everything but Start asks, naming the instance, its model, its server and how many requests will be cut off.
 - **Stop lasts until something starts it.** A container with `restart: always` starts again when Docker or the server restarts, and an enabled service when the server does.
-- **One at a time.** An instance takes one action at a time. Everyone who can see the server sees what's running, who started it, and that it failed. Only operators and owners see a failed command's output, with secrets masked as in [Logs](#logs).
+- **One at a time.** An instance takes one action at a time, and a compose redeploy runs alone among the containers of its service. Everyone who can see the server sees what's running, who started it, and that it failed. Only operators and owners see a failed command's output, with secrets masked as in [Logs](#logs).
 - **What's recorded.** The database gets a row for every action before it runs: who, which instance, and how it ended. With a [history store](#history-store), the audit gets an entry when it ends.
 - **Time limit.** After 120 seconds (`VSERVX_ACTION_TIMEOUT_SECONDS`), or 30 minutes for a redeploy (`VSERVX_REDEPLOY_TIMEOUT_SECONDS`), an action is reported as failed, and vservx stops waiting. The command may still finish on the server, and the instance's state shows it when it does.
 - **Keeping vservx read-only.** With `VSERVX_ACTIONS_ENABLED=false`, nobody can act on any server, whatever its switch says.
+
+#### Redeploying a compose container
+
+vservx runs `docker compose up -d --no-deps --force-recreate` for the container's service, with the project name, folder, compose files and env files that compose noted on the container when it started it. The project's other services aren't touched. It needs the compose plugin (`docker compose`) on the server, not the old `docker-compose`.
+
+Nothing changes until these have passed:
+
+1. **The files can be trusted.** The dialog lists each compose and env file with its owner, its last change, and anyone besides root and the sign-in user who can change it. A file that everyone on the server can change, itself or through a folder above it or a link on the way, is refused.
+2. **compose accepts them,** and the service is still in them. The dialog names variables that aren't set, and the service's other containers, which are replaced or removed with it. When a network's settings changed in the file, compose 2 would cut off every container on it to apply them, so that's refused: run `docker compose up` for the whole project first.
+3. **They're still the files you were shown.** They're checked again right before the old container is replaced, and a change since the dialog is refused.
+4. **A trial container starts.** It's the same service, without its ports, running `true` instead of vLLM while the old container runs on. A missing image, device or GPU shows here.
+
+The redeploy goes on when the connection to the server drops.
+
+What to know before using it:
+
+- **vLLM's own errors come too late.** The trial can't find a wrong vLLM flag or too little GPU memory, and by then the old container is gone. Its settings are in [Snapshots](#snapshots).
+- **Images aren't pulled again.** One that's already on the server is used as it is, unless the file's `pull_policy` says otherwise. A missing one is pulled.
+- **Files that the compose file brings in,** with `include`, `extends` or a service's `env_file`, aren't checked for who can change them. A change to them since the dialog is still refused.
+- **A missing folder isn't an error.** compose creates a bind mount's folder on the server when it isn't there, unless the file sets `create_host_path: false`.
+- **Less is tried for some services.** With a fixed IP address, the old container still holds it, so the trial stops before its mounts and GPUs are tried.
+- **Not for every container.** Those from `docker run` or `docker compose run` have no Redeploy; the menu says why. Neither do containers on [This machine](#this-machine) while vservx runs there as a systemd service, because restarting vservx could stop a redeploy halfway. The same machine added over SSH has it.
 
 ### Snapshots
 vservx remembers how each vLLM container or systemd service was launched, so one that's gone can be started again and a redeploy can be traced. Open them with **Snapshots** in the server's header, or the history icon on an Instances row.

@@ -7,6 +7,8 @@ and recorded in the database and the audit.
 
 import asyncio
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
@@ -19,9 +21,9 @@ from api.db.base import utcnow
 from api.enums import ActionResult, ActionsOff, InstanceAction, InstanceSource, ServerKind, WatchState
 from api.history.types import AuditEntry, HistoryStore
 from api.models import ActionHistory, Instance, Server, User
-from api.schemas.action import ActionAsk, ActionRead, RedeployCheckRead
-from api.watch import local
-from api.watch.actions import NO_DOCKER_REDEPLOY, ActionTarget, Outcome, actions_for, run_action, unit_changed
+from api.schemas.action import ActionAsk, ActionRead, ComposeFileRead, RedeployCheckRead
+from api.watch import compose, local
+from api.watch.actions import ActionHost, ActionTarget, Outcome, actions_for, run_action, unit_changed
 from api.watch.frameworks import instance_key
 from api.watch.server import ServerWatch
 from api.watch.watcher import Watcher
@@ -56,6 +58,15 @@ class InstanceNotWatched(Exception):
     """vservx doesn't see that instance on the server."""
 
 
+@contextmanager
+def _reading() -> Iterator[None]:
+    """A server that can't be read, as a refusal."""
+    try:
+        yield
+    except (TimeoutError, asyncssh.Error, OSError):
+        raise ActionRefused(CANT_CHECK) from None
+
+
 def actions_off(server: Server, state: WatchState, settings: Settings) -> ActionsOff | None:
     """Why none of the server's instances offers an action, or None when they do."""
     if not settings.actions_enabled:
@@ -77,6 +88,8 @@ class _Run:
     ask: ActionAsk
     read: ActionRead
     entry: AuditEntry
+    # The compose project and service of its container, if any.
+    service: tuple[str, str] | None = None
     row_id: int = 0
     # What the row's detail starts with when no instance row could be linked.
     unlinked_name: str | None = None
@@ -125,19 +138,26 @@ class ActionRunner:
         result are filled in when it ends. Raises ActionRefused or InstanceNotWatched."""
         key = instance_key(source, name)
         slot = (server.uid, key)
-        _, target = self._find(server, key)
+        watch, target = self._find(server, key)
         if (other := self._running.get(slot)) is not None:
             raise ActionRefused(f"{LABELS[other.read.action]} is already running on this instance, "
                                 f"started by {other.read.by}.")
         if target.container.id != ask.container_id:
             raise ActionRefused(REPLACED)
         self._require_offered(target, action)
+        service = compose.service_of(target.container)
+        self._require_free_service(server.uid, service, action)
         # Claimed before the first await, so two requests can't both get here.
         run = _Run(server.id, server.uid, key, ask,
                    ActionRead(source=source, name=name, action=action, by=user.name, started_at=utcnow(),
-                              result=ActionResult.RUNNING), entry)
+                              result=ActionResult.RUNNING), entry, service)
         self._running[slot] = run
         try:
+            if action is InstanceAction.REDEPLOY and (found := await self._check_compose(watch, target)) is not None:
+                if found.problem is not None:
+                    raise ActionRefused(found.problem)
+                if not compose.agreed(found, ask.fingerprint):
+                    raise ActionRefused(compose.FILES_CHANGED)
             await self._insert_row(run, user.id)
         except BaseException:
             del self._running[slot]
@@ -149,13 +169,30 @@ class ActionRunner:
         """What redeploying the instance would do now. Raises like `run`."""
         watch, target = self._find(server, instance_key(source, name))
         self._require_offered(target, InstanceAction.REDEPLOY)
+        if (found := await self._check_compose(watch, target)) is not None:
+            assert isinstance(target.compose, compose.ComposeSource)
+            return RedeployCheckRead(
+                problem=found.problem, service=target.compose.service, others=list(found.others),
+                files=[ComposeFileRead(path=file.path, owner=file.owner, changed_at=file.changed_at,
+                                       writable_by=list(file.writable_by)) for file in found.files],
+                unset=list(found.unset), fingerprint=found.fingerprint)
+        with _reading():
+            return RedeployCheckRead(unit_changed=await unit_changed(self._host(watch), target.container))
+
+    async def _check_compose(self, watch: ServerWatch, target: ActionTarget) -> compose.ComposeCheck | None:
+        """What the checks of the container's compose files find now. None for a systemd service."""
+        if not isinstance(target.compose, compose.ComposeSource):
+            return None
+        with _reading():
+            return await compose.check(self._host(watch), target.compose, target.container.name, target.secrets,
+                                       self._settings)
+
+    @staticmethod
+    def _host(watch: ServerWatch) -> ActionHost:
         host = watch.action_host()
         if host is None:
             raise ActionRefused(_OFF[ActionsOff.NOT_CONNECTED])
-        try:
-            return RedeployCheckRead(unit_changed=await unit_changed(host, target.container))
-        except (TimeoutError, asyncssh.Error, OSError):
-            raise ActionRefused(CANT_CHECK) from None
+        return host
 
     def _find(self, server: Server, key: str) -> tuple[ServerWatch, ActionTarget]:
         """The instance, on a server whose actions are on."""
@@ -169,11 +206,19 @@ class ActionRunner:
 
     @staticmethod
     def _require_offered(target: ActionTarget, action: InstanceAction) -> None:
-        if action is InstanceAction.REDEPLOY and target.container.source is InstanceSource.DOCKER:
-            raise ActionRefused(NO_DOCKER_REDEPLOY)
-        if action not in actions_for(target.container, target.state):
+        if action is InstanceAction.REDEPLOY and isinstance(target.compose, str):
+            raise ActionRefused(target.compose)
+        if action not in actions_for(target):
             raise ActionRefused(f"{LABELS[action]} isn't possible while the instance is "
                                 f"{target.state.replace('_', ' ')}.")
+
+    def _require_free_service(self, server_uid: str, service: tuple[str, str] | None, action: InstanceAction) -> None:
+        """A compose redeploy replaces every container of its service, so it runs alone among them."""
+        for other in self._running.values():
+            if (service is not None and (other.server_uid, other.service) == (server_uid, service)
+                    and InstanceAction.REDEPLOY in (action, other.read.action)):
+                raise ActionRefused(f"{LABELS[other.read.action]} is already running on {other.read.name}, another "
+                                    f"container of the same compose service, started by {other.read.by}.")
 
     def _watch(self, server_id: int, server_uid: str) -> ServerWatch | None:
         watch = self._watcher.watch(server_id)
@@ -234,10 +279,20 @@ class ActionRunner:
             return Outcome(False, _OFF[ActionsOff.NOT_CONNECTED])
         target = watch.action_target(key)
         if (target is None or target.container.id != run.ask.container_id
-                or action not in actions_for(target.container, target.state)):
+                or action not in actions_for(target)):
             return Outcome(False, CHANGED)
         ending = watch.ending(key) if action is not InstanceAction.START else None
-        outcome = await run_action(host, target, action, self._settings)
+        if action is InstanceAction.REDEPLOY and isinstance(target.compose, compose.ComposeSource):
+            async def turned_off() -> str | None:
+                off = await self._off_now(run)
+                return _OFF[off] if off else None
+
+            outcome = await compose.redeploy(host, target.compose, target, run.ask.fingerprint, self._settings,
+                                             turned_off)
+        else:
+            outcome = await run_action(host, target, action, self._settings)
+        if outcome.unsettled:
+            watch.keep_looking()
         if ending is not None:
             watch.ended(key, ending, outcome, stays_down=action in (InstanceAction.STOP, InstanceAction.KILL))
         return outcome

@@ -95,8 +95,15 @@ export function confirmation(
   };
 }
 
-/** What redeploying a systemd service does, from what was just read on the server. */
-export function redeployNotes(source: InstanceSource, check: RedeployCheckRead): string[] {
+/**
+ * What a redeploy does besides replacing the instance, from what was just read on the server.
+ * `keepsLogs`: there's a history store, which has the logs that Docker deletes with a container.
+ */
+export function redeployNotes(source: InstanceSource, check: RedeployCheckRead, keepsLogs: boolean): string[] {
+  if (source === "docker") {
+    const others = `Also replaced or removed, as part of the same service: ${check.others.join(", ")}.`;
+    return [...(check.others.length > 0 ? [others] : []), ...(keepsLogs ? [] : ["Its current logs will be deleted."])];
+  }
   const file = {
     true: "Its unit file changed since systemd loaded it.",
     false: "Its unit file hasn't changed since systemd loaded it.",
@@ -107,6 +114,15 @@ export function redeployNotes(source: InstanceSource, check: RedeployCheckRead):
     file,
     `systemd reads ${files} again. Other services keep running, but an edit to one takes effect at its next restart.`,
   ];
+}
+
+/** What compose says isn't set; null when everything is. */
+export function unsetWarning(check: RedeployCheckRead): string | null {
+  if (check.unset.length === 0) return null;
+  return (
+    `Not set, so the new container gets them blank: ${check.unset.join(", ")}. ` +
+    "This happens when they were set in someone's shell for the first deploy instead of an env file."
+  );
 }
 
 /** Who may turn a server's Allow actions switch on: the workspace's owner, or an app admin for this machine. */

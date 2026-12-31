@@ -53,6 +53,7 @@ from api.snapshots.recorder import REMOVED_ROW_DAYS, Seen, SnapshotRecorder
 from api.ssh.connect import Hop, connect_chain
 from api.watch import local
 from api.watch.actions import ActionHost, ActionTarget, Outcome, SudoState, actions_for
+from api.watch.compose import RUNS_AS_SERVICE, is_passing, read_source
 from api.watch.docker import (
     PS_ARGS,
     DockerAccess,
@@ -312,6 +313,7 @@ class ServerWatch:
         this_machine = config.kind is ServerKind.THIS_MACHINE
         self._hints = local.container_hints() if this_machine else {}
         self._in_container = this_machine and local.in_container()
+        self._runs_as_service = this_machine and local.runs_as_service()
         # Set when run() has ended for good.
         self.stopped_at: datetime | None = None
         self._state = WatchState.CHECKING
@@ -337,6 +339,8 @@ class ServerWatch:
         self._read_at: datetime | None = None
         self._last_discovery: datetime | None = None
         self._discovery_due = True
+        # Until then every round looks for instances: an action may still be finishing on the server.
+        self._looking_until: datetime | None = None
         # How many discoveries have begun, and that number as of the last finished round: a waiter can wake
         # after the next round has begun another.
         self._discoveries = 0
@@ -404,6 +408,11 @@ class ServerWatch:
                 return True
         return False
 
+    def keep_looking(self) -> None:
+        """An action whose end vservx didn't see may still finish on the server: look for instances at every round,
+        for as long as an action may take."""
+        self._looking_until = utcnow() + timedelta(seconds=self._settings.action_timeout_seconds)
+
     def _set_state(self, state: WatchState, message: str | None) -> None:
         # "since" is when the state began: an unreachable server stays unreachable since its first failure.
         if state is not self._state:
@@ -466,7 +475,8 @@ class ServerWatch:
     async def _round(self, shell: ServerShell) -> None:
         overdue = (self._last_discovery is None or utcnow() - self._last_discovery
                    >= timedelta(seconds=self._settings.discovery_interval_seconds))
-        if self._discovery_due or overdue:
+        unsettled = self._looking_until is not None and utcnow() < self._looking_until
+        if self._discovery_due or overdue or unsettled:
             await self._discover(shell)
         await self._probe_all(shell, [instance for instance in self._instances.values()
                                       if instance.container.status == "running"])
@@ -544,7 +554,7 @@ class ServerWatch:
             return None  # keep what's known rather than lose every instance's history to one bad answer
         containers = []
         for container in parse_inspect(inspected.stdout, env_values_hidden=self._env_names_only):
-            if (framework := frameworks.get(container.name)) is not None:
+            if (framework := frameworks.get(container.name)) is not None and not is_passing(container):
                 self._found[instance_key(container.source, container.name)] = framework
                 containers.append(container)
         return containers
@@ -569,11 +579,17 @@ class ServerWatch:
     def action_target(self, key: str) -> ActionTarget | None:
         """The instance as last found."""
         instance = self._instances.get(key)
-        if instance is None:
-            return None
+        return self._target(instance) if instance is not None else None
+
+    def _target(self, instance: _Instance) -> ActionTarget:
+        container = instance.container
+        compose = None
+        if container.source is InstanceSource.DOCKER:
+            compose = read_source(container, self._image_defaults.get(container.image_id))
+            if self._runs_as_service and not isinstance(compose, str):
+                compose = RUNS_AS_SERVICE
         secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
-        return ActionTarget(instance.container, instance.state,
-                            self._image_defaults.get(instance.container.image_id), secrets)
+        return ActionTarget(container, instance.state, compose, secrets)
 
     def ending(self, key: str) -> EndedRun | None:
         """vservx is about to end the instance's run. None when it has ended already: how it reads doesn't change."""
@@ -1215,6 +1231,7 @@ class ServerWatch:
         key = self._key(instance)
         history = self._histories.get(key)
         latest = history.latest if history else None
+        target = self._target(instance)
         return WatchedInstanceRead(
             name=container.name,
             source=container.source,
@@ -1237,7 +1254,8 @@ class ServerWatch:
             changed_at=self._changed_at.get(key),
             log_message=self._log_messages.get(key),
             container_id=container.id,
-            actions=actions_for(container, instance.state),
+            actions=actions_for(target),
+            redeploy_message=target.compose if isinstance(target.compose, str) else None,
         )
 
     def view(self) -> ServerWatchRead:

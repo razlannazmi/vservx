@@ -241,10 +241,10 @@ def test_unsafe_unit_names_are_refused() -> None:
 # --- What the watch lends an action
 
 
-def _watch(host: FakeSSHD, history: Any = None) -> ServerWatch:
+def _watch(host: FakeSSHD, history: Any = None, discovery: float = 0.3) -> ServerWatch:
     hop = Hop(name="gpu-7", host=host.host, port=host.port, username="ubuntu", password="ssh-pw",
               client_key=None, host_key=public_line(host.host_key))
-    settings = Settings(usage_interval_seconds=0.1, discovery_interval_seconds=0.3, ssh_connect_timeout=2.0)
+    settings = Settings(usage_interval_seconds=0.1, discovery_interval_seconds=discovery, ssh_connect_timeout=2.0)
     return ServerWatch(WatchConfig(server_id=1, server_uid="srv-1", hops=[hop], sudo_password="ssh-pw"), settings,
                        asyncio.Semaphore(8), {}, None, history)
 
@@ -290,6 +290,28 @@ def test_instance_ended_on_purpose_is_stopped_not_crashed(sshd: Sshd, fake_vllm:
     assert changes[-2:] == ["stopped", "crashed"]
     # Not connected any more.
     assert watch.action_host() is None and asyncio.run(watch.look_again()) is False
+
+
+def test_what_an_unsettled_action_changes_shows_soon(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
+    docker = docker_host(fake_vllm, sudo_password="ssh-pw")
+    watch = _watch(sshd(password="ssh-pw", commands=docker), discovery=60)
+
+    def found() -> list[str]:
+        return [instance.container_id for instance in watch.view().instances]
+
+    async def scenario() -> None:
+        task = asyncio.create_task(watch.run())
+        await _until(lambda: found() == [CONTAINER_ID])
+        docker.relaunch("c" * 64)
+        await asyncio.sleep(0.5)
+        assert found() == [CONTAINER_ID]
+        watch.keep_looking()
+        await _until(lambda: found() == ["c" * 64])
+        docker.relaunch("d" * 64)
+        await _until(lambda: found() == ["d" * 64])
+        task.cancel()
+
+    asyncio.run(scenario())
 
 
 def test_only_the_run_an_action_ended_is_stopped(sshd: Sshd, fake_vllm: FakeVLLM) -> None:
@@ -403,7 +425,7 @@ def test_systemd_service_is_redeployed(watching: None, client: TestClient, api: 
     api.patch(server, json={"allow_actions": True})
     assert view()["instances"][0]["actions"] == ["restart", "stop", "kill", "redeploy"]
     host.needs_reload = True
-    assert api.get(path, params=source).json() == {"unit_changed": True}
+    assert api.get(path, params=source).json()["unit_changed"] is True
     assert client.get(path, params=source, headers=member_headers(WorkspaceRole.VIEWER)).status_code == 403
     assert api.get(path.replace("vllm-llama", "nginx"), params=source).status_code == 404
 
@@ -451,7 +473,8 @@ def test_refused_actions(watching: None, api: TestClient, w: str, sshd: Sshd, fa
     assert replaced.status_code == 409 and "replaced" in replaced.json()["detail"]
     assert api.post(f"{path}/start", json=BODY).status_code == 409  # it's running
     for redeploy in (api.get(f"{path}/redeploy"), api.post(f"{path}/redeploy", json=BODY)):
-        assert (redeploy.status_code, redeploy.json()["detail"]) == (409, "vservx can't redeploy Docker containers.")
+        assert (redeploy.status_code, redeploy.json()["detail"]) == (
+            409, "Only for containers started by docker compose.")
     host.action_delay = 1.0
     assert api.post(f"{path}/restart", json=BODY).status_code == 202
     second = api.post(f"{path}/stop", json=BODY)

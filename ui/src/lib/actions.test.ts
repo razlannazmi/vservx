@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { actionLine, confirmation, offNotice, redeployNotes } from "$lib/actions";
-import type { ActionRead, WatchedInstanceRead } from "$lib/api/client";
+import { actionLine, confirmation, offNotice, redeployNotes, unsetWarning } from "$lib/actions";
+import type { ActionRead, RedeployCheckRead, WatchedInstanceRead } from "$lib/api/client";
 import { clockTime } from "$lib/format";
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 11, 30, 14, minutes)).toISOString();
@@ -63,9 +63,20 @@ test("offNotice says who can turn actions on", () => {
 });
 
 test("redeployNotes says whether the unit file changed, and what else is read again", () => {
-  expect(redeployNotes("systemd", { unit_changed: true })[0]).toBe("Its unit file changed since systemd loaded it.");
-  expect(redeployNotes("systemd", { unit_changed: false })[0]).toContain("hasn't changed");
-  expect(redeployNotes("systemd", { unit_changed: null })[0]).toContain("doesn't say");
-  expect(redeployNotes("systemd", { unit_changed: true })[1]).toContain("every unit file on the server");
-  expect(redeployNotes("systemd-user", { unit_changed: true })[1]).toContain("every user unit file");
+  const check = (unit_changed: boolean | null) => ({ unit_changed }) as RedeployCheckRead;
+  expect(redeployNotes("systemd", check(true), true)[0]).toBe("Its unit file changed since systemd loaded it.");
+  expect(redeployNotes("systemd", check(false), true)[0]).toContain("hasn't changed");
+  expect(redeployNotes("systemd", check(null), true)[0]).toContain("doesn't say");
+  expect(redeployNotes("systemd", check(true), true)[1]).toContain("every unit file on the server");
+  expect(redeployNotes("systemd-user", check(true), true)[1]).toContain("every user unit file");
+});
+
+test("redeployNotes says what else a compose redeploy replaces, and when its logs go", () => {
+  const check = { others: ["llm-web-2", "llm-web-3"], unset: ["HF_TOKEN"] } as RedeployCheckRead;
+  const others = "Also replaced or removed, as part of the same service: llm-web-2, llm-web-3.";
+  expect(redeployNotes("docker", check, true)).toEqual([others]);
+  expect(redeployNotes("docker", check, false)).toEqual([others, "Its current logs will be deleted."]);
+  expect(redeployNotes("docker", { ...check, others: [] }, true)).toEqual([]);
+  expect(unsetWarning(check)).toContain("gets them blank: HF_TOKEN.");
+  expect(unsetWarning({ ...check, unset: [] })).toBeNull();
 });

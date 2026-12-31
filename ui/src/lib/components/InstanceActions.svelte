@@ -11,6 +11,7 @@
 
   // The buttons of one instance: what it offers now, for operators.
   // - Every action but Start asks first, naming the instance and what's cut off.
+  // - A container that can't be redeployed says why in the menu.
   // - While one runs the instance offers none: the buttons it had stay, switched off.
   // - `onacted` reads the watch again, which shows the action running.
   let {
@@ -48,6 +49,7 @@
 
   const buttons = $derived(BUTTONS.filter((action) => shown.includes(action)));
   const menu = $derived(MENU.filter((action) => shown.includes(action)));
+  const noRedeploy = $derived(shown.includes("redeploy") ? null : instance.redeploy_message);
   const off = $derived(running || sending);
 
   function press(action: InstanceAction) {
@@ -66,13 +68,17 @@
   }
 
   // Redeploy's own dialog stays open with the refusal.
-  async function redeploy(container: string) {
-    const refusal = await post("redeploy", container);
+  async function redeploy(container: string, fingerprint: string | null) {
+    const refusal = await post("redeploy", container, fingerprint);
     if (refusal) throw new Error(refusal);
   }
 
   /** Start the action. Returns why it was refused; null once it's running. */
-  async function post(action: InstanceAction, container: string): Promise<string | null> {
+  async function post(
+    action: InstanceAction,
+    container: string,
+    fingerprint: string | null = null,
+  ): Promise<string | null> {
     sending = true;
     try {
       const { error } = await api.POST(
@@ -82,7 +88,7 @@
             path: { workspace_id: workspaceId, server_id: serverId, name: instance.name, action },
             query: { source: instance.source },
           },
-          body: { container_id: container },
+          body: { container_id: container, fingerprint },
         },
       );
       await onacted();
@@ -101,7 +107,7 @@
     {#each buttons as action (action)}
       <Button size="sm" variant="outline" disabled={off} onclick={() => press(action)}>{ACTION_LABELS[action]}</Button>
     {/each}
-    {#if menu.length > 0}
+    {#if menu.length > 0 || noRedeploy}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger
           class={buttonVariants({ variant: "outline", size: "icon-sm" })}
@@ -114,6 +120,15 @@
           {#each menu as action (action)}
             <DropdownMenu.Item onSelect={() => press(action)}>{ACTION_LABELS[action]}…</DropdownMenu.Item>
           {/each}
+          {#if noRedeploy}
+            <DropdownMenu.Item
+              disabled
+              class="max-w-64 flex-col items-start gap-0 text-muted-foreground data-disabled:opacity-100"
+            >
+              {ACTION_LABELS.redeploy}
+              <span class="text-xs">{noRedeploy}</span>
+            </DropdownMenu.Item>
+          {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     {/if}
@@ -130,7 +145,7 @@
       {instance}
       title={question.title}
       message={question.message}
-      onConfirm={() => redeploy(question.container)}
+      onConfirm={(fingerprint) => redeploy(question.container, fingerprint)}
     />
   {:else}
     <ConfirmDialog

@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import PurePosixPath
 from typing import Any
 
 import asyncssh
@@ -230,6 +231,11 @@ _LLAMA_ARGS = ["serve", "meta-llama/Llama-3.1-8B-Instruct", "--port", "8001", "-
 CONTAINER_ID = "4ab1e07c9d10" + "0" * 52
 
 
+# What docker compose writes on a container, as INSPECT_FORMAT sends it.
+COMPOSE_LABELS = {"project": "llm", "service": "web", "working_dir": "/srv/llm", "environment_file": "", "oneoff": "False",
+                  "config_files": "/srv/llm/a.yaml,/srv/llm/b.yaml"}
+
+
 def inspect_line(**fields: object) -> str:
     """One line of `docker inspect --format INSPECT_FORMAT`; fields override the vllm-llama defaults."""
     line = {
@@ -401,6 +407,17 @@ async def _later(seconds: float, answer: tuple[str, str, int]) -> tuple[str, str
     return answer
 
 
+def files_output(sums: dict[str, str], missing: str = "/srv/llm/.env") -> str:
+    """What the script that checks compose files prints: these files, all root's, by SHA-256."""
+    rows = [("user", "1000")]
+    for path in (missing, *sums):
+        folders = [str(folder) for folder in reversed(PurePosixPath(path).parents)]
+        rows += [("path", path), *(("-", "755", "0", "root", "root", "1798570835", folder) for folder in folders)]
+        rows += ([("missing", folders[-1])] if path == missing else
+                 [("-", "644", "0", "root", "root", "1798570835", path), ("file", sums[path], path)])
+    return "".join("\t".join(row) + "\n" for row in rows)
+
+
 class DockerHost:
     """Answers like a GPU server where docker needs sudo with a password: one vLLM container on
     the host network (its port is `vllm`'s, so port forwards reach it), plus nginx. Tests change
@@ -428,6 +445,12 @@ class DockerHost:
         self.acted: list[str] = []
         self.action_error: str | None = None
         self.action_delay = 0.0
+        # The compose files by SHA-256; the arguments of every trial container and `up`; and what each of those
+        # fails with, if it does. A failed `up` leaves the old container removed.
+        self.files = {"/srv/llm/a.yaml": "ab" * 32, "/srv/llm/b.yaml": "cd" * 32}
+        self.deployed: list[str] = []
+        self.trial_error: str | None = None
+        self.up_error: str | None = None
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -442,6 +465,10 @@ class DockerHost:
         args = ["serve", MODEL, "--port", str(self._vllm.port), *extra_args]
         self.inspect = self._inspect_line(id=container_id, args=args, cmd=args)
 
+    def compose(self, container_id: str = CONTAINER_ID) -> None:
+        """The container as docker compose starts it."""
+        self.inspect = self._inspect_line(id=container_id, compose=COMPOSE_LABELS)
+
     def exit(self, container_id: str, code: int) -> None:
         """The container stopped with this exit code, without being restarted."""
         self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
@@ -455,9 +482,28 @@ class DockerHost:
             self.exit(CONTAINER_ID, 137)
         return f"{CONTAINER_ID}\n", "", 0
 
+    def _compose(self, args: str) -> tuple[str, str, int]:
+        if " --dry-run " in args:
+            return "", "interactive run is not supported in dry-run mode\n", 1
+        if " run " in args:
+            self.deployed.append(args)
+            return "", self.trial_error or "", 1 if self.trial_error else 0
+        if " up " in args:
+            self.deployed.append(args)
+            if self.up_error is not None:
+                self.ps = self.inspect = ""
+                return self.up_error, "", 1
+            self.compose("c" * 64)
+        if args.endswith(" config | sha256sum"):
+            return f"{'12' * 32}  -\n", "", 0
+        return ("web 18041aaa\n" if " --hash=" in args else ""), "", 0
+
     def __call__(self, command: str, stdin: str) -> tuple[str, str, int] | Awaitable[tuple[str, str, int]]:
         if command == "hostname":
             return "gpu-7\n", "", 0
+        if "stat -c" in command:
+            return files_output(self.files), "", 0
+        command = command.removeprefix("f=$(mktemp) && { ")
         if command.startswith("docker "):
             return "", "permission denied while trying to connect to the Docker daemon socket\n", 1
         if command.startswith("sudo -n "):
@@ -469,7 +515,13 @@ class DockerHost:
             if args.startswith("ps "):
                 if self.ps is None:
                     return "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n", 1
+                if "--filter" in args:
+                    return ("vllm-llama\n" if self.ps else ""), "", 0
                 return self.ps, "", 0
+            if args.startswith("compose "):
+                return self._compose(args)
+            if args.startswith("rm "):
+                return "", "", 0
             if args.startswith("inspect --type image "):
                 self.image_inspects += 1
                 if self.image_failures > 0:

@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from api.enums import UserRole, WorkspaceRole
 from api.models import User
-from api.watch.local import LocalShell, container_hints
+from api.watch.local import LocalShell, container_hints, runs_as_service
 from api.watch.shell import CommandResult, PortClosed
 from tests.helpers import ADMIN, SERVER_BODY, USER_PASSWORD, DockerHost, login_headers, wait_for
 
@@ -77,6 +77,18 @@ def test_only_app_admin_allows_actions_on_this_machine(api, client, w, member_he
     assert r.status_code == 200 and r.json()["allow_actions"] is False
 
 
+@pytest.mark.parametrize("cgroup, service", [
+    ("0::/system.slice/vservx.service\n", True),
+    ("0::/user.slice/user-1000.slice/user@1000.service/app.slice/vservx.service\n", True),
+    ("1:name=systemd:/system.slice/vservx.service\n", True),
+    ("0::/user.slice/user-1000.slice/session-3.scope\n", False),
+])
+def test_runs_as_service(tmp_path, cgroup, service):
+    (tmp_path / "proc/self").mkdir(parents=True)
+    (tmp_path / "proc/self/cgroup").write_text(cgroup)
+    assert runs_as_service(tmp_path) is service
+
+
 def test_handover_to_non_admin_refused(api, w, db, member_headers):
     api.post(f"{w}/servers", json=THIS)
     member_headers(WorkspaceRole.OPERATOR)
@@ -125,6 +137,26 @@ def test_this_machine_is_watched(watching, client, api, w, fake_vllm, monkeypatc
     view = wait_for(lambda: api.get(f"{w}/servers/{server_id}/watch").json(),
                     lambda v: v["instances"] and v["instances"][0]["state"] == "ready")
     assert view["instances"][0]["name"] == "vllm-llama"
+
+
+def test_no_compose_redeploy_when_vservx_is_a_service_here(watching, api, w, monkeypatch, fake_vllm):
+    host = DockerHost(fake_vllm, sudo_password="pw")
+    host.compose()
+
+    async def answer(self, command, stdin=None, timeout=None):
+        stdout, stderr, status = host(command, stdin or "")
+        return CommandResult(status, stdout, stderr)
+
+    monkeypatch.setattr(LocalShell, "run", answer)
+    monkeypatch.setattr("api.watch.local.runs_as_service", lambda: True)
+    monkeypatch.setattr("api.watch.local.in_container", lambda *root: False)
+    path = f"{w}/servers/{api.post(f'{w}/servers', json=THIS | {'sudo_password': 'pw'}).json()['id']}"
+    api.patch(path, json={"allow_actions": True})
+    [instance] = wait_for(lambda: api.get(f"{path}/watch").json(),
+                          lambda v: v["instances"] and v["instances"][0]["state"] == "ready")["instances"]
+    assert "redeploy" not in instance["actions"] and "as a systemd service" in instance["redeploy_message"]
+    refused = api.post(f"{path}/instances/vllm-llama/redeploy", json={"container_id": instance["container_id"]})
+    assert refused.status_code == 409 and "as a systemd service" in refused.json()["detail"]
 
 
 def test_owner_losing_admin_stops_watching(watching, client, api, add_user, db, monkeypatch):

@@ -35,10 +35,16 @@ _HOST_FIELDS = (
     ("restart_policy", "RestartPolicy"), ("runtime", "Runtime"), ("ulimits", "Ulimits"), ("devices", "Devices"),
     ("privileged", "Privileged"), ("cap_add", "CapAdd"), ("cap_drop", "CapDrop"),
 )
-_COMPOSE_LABELS = (
-    ("project", "com.docker.compose.project"),
+_COMPOSE_PATHS = (
     ("working_dir", "com.docker.compose.project.working_dir"),
     ("config_files", "com.docker.compose.project.config_files"),
+    ("environment_file", "com.docker.compose.project.environment_file"),
+)
+_COMPOSE_LABELS = (
+    ("project", "com.docker.compose.project"),
+    ("service", "com.docker.compose.service"),
+    ("oneoff", "com.docker.compose.oneoff"),
+    *_COMPOSE_PATHS,
 )
 
 
@@ -69,11 +75,14 @@ def _env_template(source: str, kept: tuple[str, ...], values: bool) -> str:
     return '{{range ' + source + '}}' + body + '{{end}}null'
 
 
+def _label_template(labels: tuple[tuple[str, str], ...]) -> str:
+    return ",".join(f'"{key}":{{{{json (index .Config.Labels "{label}")}}}}' for key, label in labels)
+
+
 def inspect_format(env_values: bool = True) -> str:
     """Only the fields vservx needs. From the environment: the two kept names in full, then other
     entries filtered by _env_template, so secret values never leave the server."""
     host = ",".join(f'"{key}":{{{{json .HostConfig.{field}}}}}' for key, field in _HOST_FIELDS)
-    compose = ",".join(f'"{key}":{{{{json (index .Config.Labels "{label}")}}}}' for key, label in _COMPOSE_LABELS)
     return (
         '{"id":{{json .Id}},"created":{{json .Created}},"image_id":{{json .Image}},'
         '"name":{{json .Name}},"image":{{json .Config.Image}},"path":{{json .Path}},"args":{{json .Args}},'
@@ -82,7 +91,7 @@ def inspect_format(env_values: bool = True) -> str:
         '"state":{{json .State}},"restart_count":{{json .RestartCount}},'
         '"network_mode":{{json .HostConfig.NetworkMode}},"ports":{{json .NetworkSettings.Ports}},'
         '"networks":{{json .NetworkSettings.Networks}},"device_requests":{{json .HostConfig.DeviceRequests}},'
-        '"mounts":{{json .Mounts}},"host":{' + host + '},"compose":{' + compose + '},'
+        '"mounts":{{json .Mounts}},"host":{' + host + '},"compose":{' + _label_template(_COMPOSE_LABELS) + '},'
         # The log driver's name only: its options can hold tokens.
         '"log_driver":{{json .HostConfig.LogConfig.Type}},'
         '"env":[' + _env_template(".Config.Env", _KEPT_ORDER, env_values) + ']}'
@@ -94,10 +103,14 @@ INSPECT_FORMAT = inspect_format()
 
 def image_format(env_values: bool = True) -> str:
     """An image's own settings, to tell what a container inherited. No names are kept whole here:
-    an image's VLLM_API_KEY is only ever compared by name."""
+    an image's VLLM_API_KEY is only ever compared by name.
+
+    `.ID`, not the JSON's own `.Id`: that one has docker fill in the template from the raw JSON, which leaves out
+    fields without a value, and then it fails."""
     return (
-        '{"id":{{json .Id}},"entrypoint":{{json .Config.Entrypoint}},"cmd":{{json .Config.Cmd}},'
+        '{"id":{{json .ID}},"entrypoint":{{json .Config.Entrypoint}},"cmd":{{json .Config.Cmd}},'
         '"user":{{json .Config.User}},"workdir":{{json .Config.WorkingDir}},'
+        '"compose":{' + _label_template(_COMPOSE_PATHS) + '},'
         '"env":[' + _env_template(".Config.Env", (), env_values) + ']}'
     )
 
@@ -116,6 +129,11 @@ class DockerAccess:
     prefix: str | None
     # What to tell people, for every status but PLAIN and SUDO.
     message: str | None
+
+    @property
+    def wants_password(self) -> bool:
+        """Whether each command reads the sudo password from its input."""
+        return self.prefix == _SUDO_WITH_PASSWORD
 
 
 def _first_line(text: str) -> str:
@@ -161,7 +179,7 @@ async def probe_docker(runner: CommandRunner, sudo_password: str | None) -> tupl
 async def run_docker(runner: CommandRunner, access: DockerAccess, args: str, sudo_password: str | None,
                      timeout: float | None = None) -> CommandResult:
     """Run `docker <args>` the way the probe found works, within `timeout` when it's given."""
-    stdin = sudo_password + "\n" if access.prefix == _SUDO_WITH_PASSWORD and sudo_password else None
+    stdin = sudo_password + "\n" if access.wants_password and sudo_password else None
     command = f"{access.prefix} {args}"
     return await (runner.run(command, stdin) if timeout is None else runner.run(command, stdin, timeout))
 
@@ -218,6 +236,8 @@ class ImageDefaults:
     env: frozenset[str]
     user: str
     workdir: str
+    # Which of docker compose's path labels (working_dir, config_files, environment_file) the image itself carries.
+    compose_paths: frozenset[str] = frozenset()
 
 
 def parse_image_inspect(stdout: str) -> dict[str, ImageDefaults]:
@@ -230,6 +250,7 @@ def parse_image_inspect(stdout: str) -> dict[str, ImageDefaults]:
                 entrypoint=_words(row.get("entrypoint")), cmd=_words(row.get("cmd")),
                 env=frozenset(_guarded_env(item) for item in row.get("env") or [] if item is not None),
                 user=row.get("user") or "", workdir=row.get("workdir") or "",
+                compose_paths=frozenset(key for key, value in (row.get("compose") or {}).items() if value),
             )
     return images
 
@@ -276,7 +297,7 @@ def _launch(row: dict[str, Any], entries: list[str], env_values_hidden: bool) ->
         mounts=tuple(row.get("mounts") or ()),
         user=row.get("user") or "",
         workdir=row.get("workdir") or "",
-        compose={key: compose.get(key) or "" for key in ("project", "working_dir", "config_files")},
+        compose={key: compose.get(key) or "" for key, _ in _COMPOSE_LABELS},
         env_values_hidden=env_values_hidden,
     )
 

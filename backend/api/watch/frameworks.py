@@ -29,7 +29,7 @@ class RawLaunch:
     mounts: tuple[Mapping[str, Any], ...]
     user: str
     workdir: str
-    # project, working_dir, config_files: docker compose's labels, "" when absent.
+    # project, service, oneoff, working_dir, config_files, environment_file: docker compose's labels, "" when absent.
     compose: Mapping[str, str]
     # True when the server's Docker could only send env names.
     env_values_hidden: bool

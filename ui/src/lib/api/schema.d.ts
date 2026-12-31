@@ -1211,6 +1211,20 @@ export interface components {
             /** Key */
             key: string;
         };
+        /** ComposeFileRead */
+        ComposeFileRead: {
+            /** Path */
+            path: string;
+            /** Owner */
+            owner: string;
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /** Writable By */
+            writable_by: string[];
+        };
         /**
          * ConnectionFailure
          * @description Why an SSH hop failed.
@@ -1579,8 +1593,32 @@ export interface components {
         /**
          * RedeployCheckRead
          * @description What a redeploy would do, read from the server now.
+         *
+         *     - For a compose container: everything but `unit_changed`.
+         *     - For a systemd service: only `unit_changed`.
          */
         RedeployCheckRead: {
+            /** Problem */
+            problem: string | null;
+            /** Service */
+            service: string | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["ComposeFileRead"][];
+            /**
+             * Others
+             * @default []
+             */
+            others: string[];
+            /**
+             * Unset
+             * @default []
+             */
+            unset: string[];
+            /** Fingerprint */
+            fingerprint: string | null;
             /** Unit Changed */
             unit_changed: boolean | null;
         };
