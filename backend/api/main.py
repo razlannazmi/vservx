@@ -24,6 +24,7 @@ from api.history import open_store
 from api.history.applog import install_store_logging
 from api.history.types import HistoryRequired, HistoryUnavailable
 from api.routers import router as api_router
+from api.service.actions import ActionRunner
 from api.service.database import DatabaseGate, DatabaseNotReady
 from api.service.users import AccountBlocked, seed_admin
 from api.version import __version__
@@ -77,6 +78,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await app.state.history.start()
     stop_store_logging = install_store_logging(app.state.history)
     app.state.watcher = Watcher(app.state.sessionmaker, settings, app.state.history)
+    app.state.actions = ActionRunner(app.state.sessionmaker, settings, app.state.watcher, app.state.history)
 
     async def on_database_ready() -> None:
         # Startup work that uses the database. Held back while an upgrade waits.
@@ -84,6 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await _warn_if_secrets_unreadable(engine)
         async with app.state.sessionmaker() as session:
             await seed_admin(session, settings)
+        await app.state.actions.start()
         await app.state.watcher.start()
 
     app.state.database = DatabaseGate(settings.db_path, on_database_ready)
@@ -91,6 +94,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Before the watcher, whose connections they run over.
+        await app.state.actions.stop()
         # Closes every server's SSH connection.
         await app.state.watcher.stop()
         # Before the store stops, so nothing logged after it is handed to a stopped store.

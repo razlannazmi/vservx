@@ -4,8 +4,10 @@
   import { tick, untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import { fade, slide } from "svelte/transition";
+  import { canAllowActions, offNotice } from "$lib/actions";
   import { api, errorMessage, type SavedKeyRead, type ServerRead, type ServerWatchRead } from "$lib/api/client";
   import { Dashboard } from "$lib/charts/dashboard.svelte";
+  import ActionNotice from "$lib/components/ActionNotice.svelte";
   import PanelToolbar from "$lib/components/charts/PanelToolbar.svelte";
   import CollapsibleSection from "$lib/components/CollapsibleSection.svelte";
   import ConnectionDetails from "$lib/components/ConnectionDetails.svelte";
@@ -22,6 +24,7 @@
   import { every } from "$lib/poll";
   import { followLink, instancePath, navigate, router } from "$lib/router.svelte";
   import { serverAddress, serverStatus, TONE_DOT, type Tone } from "$lib/servers";
+  import { session } from "$lib/session.svelte";
   import { drawerSearch, readDrawer, type DrawerState } from "$lib/snapshots";
   import {
     instanceKey,
@@ -37,6 +40,7 @@
     servers,
     keys,
     operator,
+    owner,
     onEdit,
     onChanged,
     instance,
@@ -47,6 +51,7 @@
     servers: ServerRead[];
     keys: SavedKeyRead[];
     operator: boolean;
+    owner: boolean;
     onEdit: (server: ServerRead) => void;
     onChanged: () => Promise<void>;
     instance: InstanceRef | null;
@@ -80,6 +85,9 @@
     return open && { source: open.source, name: open.name };
   });
   const selectedKey = $derived(selectedRef && instanceKey(selectedRef));
+  // The selected instance's running or latest action, and whether this person may allow actions here.
+  const selectedAction = $derived(view?.latest_actions.find((each) => instanceKey(each) === selectedKey) ?? null);
+  const canAllow = $derived(operator && canAllowActions(server.kind, owner, session.user?.role === "admin"));
   // The selected instance's panels: a new set, live, for each instance picked.
   const dashboard = $derived(selectedKey ? new Dashboard() : null);
   // The selected instance's Charts or Logs, kept while picking another.
@@ -350,6 +358,10 @@
                 instance={selected}
                 {operator}
                 {dashboard}
+                action={selectedAction}
+                offNotice={offNotice(current.actions_off, server, canAllow)}
+                onallow={canAllow && current.actions_off === "not_allowed" ? () => onEdit(server) : undefined}
+                onacted={() => loadView()}
                 bind:view={instanceView}
               />
             {/if}
@@ -359,6 +371,9 @@
             <p class="text-sm text-muted-foreground">
               Removed · last seen {localDateTime(selectedRemoved.last_seen)}. Its last launch command is under Snapshots.
             </p>
+            {#if selectedAction}
+              <ActionNotice action={selectedAction} instance={null} />
+            {/if}
           </CollapsibleSection>
         {/if}
       {:else if current.state === "not_tested"}

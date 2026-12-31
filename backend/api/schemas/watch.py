@@ -4,7 +4,16 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from api.enums import DockerStatus, InstanceSource, InstanceState, SystemdStatus, WatchState
+from api.enums import (
+    ActionsOff,
+    DockerStatus,
+    InstanceAction,
+    InstanceSource,
+    InstanceState,
+    SystemdStatus,
+    WatchState,
+)
+from api.schemas.action import ActionRead
 
 # Defaults would otherwise mark fields optional in the OpenAPI response schema.
 _READ = ConfigDict(json_schema_serialization_defaults_required=True)
@@ -51,6 +60,12 @@ class WatchedInstanceRead(BaseModel):
     changed_at: datetime | None = None
     # Why its output can't be kept, such as a Docker log driver that keeps logs elsewhere.
     log_message: str | None = None
+    # Its current container's full ID, which an action is asked for; empty for a systemd service.
+    container_id: str = ""
+    # What it offers now. Empty while actions are off for the server or one is running on it.
+    actions: list[InstanceAction] = []
+    # Why it can't be redeployed.
+    redeploy_message: str | None = None
 
 
 class RemovedInstanceRead(BaseModel):
@@ -107,6 +122,11 @@ class ServerWatchRead(BaseModel):
     history_minutes: float
     # Why system services' output can't be kept, such as journal permissions.
     log_message: str | None = None
+    # Why no instance here offers an action; None when they do.
+    actions_off: ActionsOff | None = None
+    # Each instance's running action, or else its last one since vservx started, newest first. An instance
+    # that's gone keeps its own.
+    latest_actions: list[ActionRead] = []
 
 
 class WatchSummaryRead(BaseModel):

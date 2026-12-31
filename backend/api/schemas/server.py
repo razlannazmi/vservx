@@ -91,13 +91,15 @@ class ServerUpdate(ServerBase):
     auth_type: AuthType | None = None
     jump_only: bool | None = None
     keep_request_logs: bool | None = None
+    # Only the owner may turn it on, or an app admin for this machine. A new server starts with it off.
+    allow_actions: bool | None = None
     password: SecretStr | None = None
     sudo_password: SecretStr | None = None
 
     @model_validator(mode="after")
     def _reject_null_required(self) -> Self:
         # host, username and auth_type may be null in the request when the server is this machine.
-        for field in ("name", "kind", "port", "jump_only", "keep_request_logs"):
+        for field in ("name", "kind", "port", "jump_only", "keep_request_logs", "allow_actions"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -122,6 +124,7 @@ class ServerRead(ServerBase):
     model_config = ConfigDict(from_attributes=True, json_schema_serialization_defaults_required=True)
 
     id: int
+    allow_actions: bool
     # Secrets are never returned; these only say whether one is stored.
     has_password: bool
     has_sudo_password: bool

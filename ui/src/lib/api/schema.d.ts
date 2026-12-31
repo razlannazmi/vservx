@@ -783,6 +783,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/redeploy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Redeploy
+         * @description What redeploying the instance would do, read from the server now. Changes nothing.
+         *
+         *     - 404 for an instance vservx doesn't see on the server.
+         *     - 409 when it can't be redeployed now; `detail` says why.
+         */
+        get: operations["check_redeploy_api_workspaces__workspace_id__servers__server_id__instances__name__redeploy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Act On Instance
+         * @description Start the action and answer at once; the server's watch shows how it goes.
+         *
+         *     - 404 for an instance vservx doesn't see on the server.
+         *     - 409 when it can't be started now; `detail` says why.
+         */
+        post: operations["act_on_instance_api_workspaces__workspace_id__servers__server_id__instances__name___action__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/thresholds": {
         parameters: {
             query?: never;
@@ -1007,6 +1053,47 @@ export interface components {
             /** Password */
             password?: string | null;
         };
+        /** ActionAsk */
+        ActionAsk: {
+            /** Container Id */
+            container_id: string;
+            /** Fingerprint */
+            fingerprint?: string | null;
+        };
+        /**
+         * ActionRead
+         * @description An instance's running or latest action.
+         */
+        ActionRead: {
+            source: components["schemas"]["InstanceSource"];
+            /** Name */
+            name: string;
+            action: components["schemas"]["InstanceAction"];
+            /** By */
+            by: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Ended At */
+            ended_at: string | null;
+            result: components["schemas"]["ActionResult"];
+            /** Message */
+            message: string | null;
+        };
+        /**
+         * ActionResult
+         * @description How an action ended, or that it's still running.
+         * @enum {string}
+         */
+        ActionResult: "running" | "ok" | "failed" | "interrupted";
+        /**
+         * ActionsOff
+         * @description Why none of a server's instances offers an action.
+         * @enum {string}
+         */
+        ActionsOff: "disabled" | "read_only" | "not_allowed" | "not_connected";
         /** AdminWorkspaceRead */
         AdminWorkspaceRead: {
             /** Id */
@@ -1123,6 +1210,20 @@ export interface components {
         CheckKeyRequest: {
             /** Key */
             key: string;
+        };
+        /** ComposeFileRead */
+        ComposeFileRead: {
+            /** Path */
+            path: string;
+            /** Owner */
+            owner: string;
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /** Writable By */
+            writable_by: string[];
         };
         /**
          * ConnectionFailure
@@ -1306,6 +1407,10 @@ export interface components {
         HostKeyAccept: {
             /** Fingerprint */
             fingerprint: string;
+            /** Password */
+            password?: string | null;
+            /** Sudo Password */
+            sudo_password?: string | null;
         };
         /** ImportedHostRead */
         ImportedHostRead: {
@@ -1324,6 +1429,12 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * InstanceAction
+         * @description What an operator can do to an instance.
+         * @enum {string}
+         */
+        InstanceAction: "start" | "stop" | "restart" | "kill" | "redeploy";
         /** InstanceHistoryRead */
         InstanceHistoryRead: {
             /** Name */
@@ -1478,6 +1589,38 @@ export interface components {
         ProfileUpdate: {
             /** Name */
             name: string;
+        };
+        /**
+         * RedeployCheckRead
+         * @description What a redeploy would do, read from the server now.
+         *
+         *     - For a compose container: everything but `unit_changed`.
+         *     - For a systemd service: only `unit_changed`.
+         */
+        RedeployCheckRead: {
+            /** Problem */
+            problem: string | null;
+            /** Service */
+            service: string | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["ComposeFileRead"][];
+            /**
+             * Others
+             * @default []
+             */
+            others: string[];
+            /**
+             * Unset
+             * @default []
+             */
+            unset: string[];
+            /** Fingerprint */
+            fingerprint: string | null;
+            /** Unit Changed */
+            unit_changed: boolean | null;
         };
         /**
          * RemovedInstanceRead
@@ -1660,6 +1803,8 @@ export interface components {
             keep_request_logs: boolean;
             /** Id */
             id: number;
+            /** Allow Actions */
+            allow_actions: boolean;
             /** Has Password */
             has_password: boolean;
             /** Has Sudo Password */
@@ -1707,6 +1852,8 @@ export interface components {
             jump_only?: boolean | null;
             /** Keep Request Logs */
             keep_request_logs?: boolean | null;
+            /** Allow Actions */
+            allow_actions?: boolean | null;
             /** Password */
             password?: string | null;
             /** Sudo Password */
@@ -1749,6 +1896,12 @@ export interface components {
             history_minutes: number;
             /** Log Message */
             log_message: string | null;
+            actions_off: components["schemas"]["ActionsOff"] | null;
+            /**
+             * Latest Actions
+             * @default []
+             */
+            latest_actions: components["schemas"]["ActionRead"][];
         };
         /** SignupRequest */
         SignupRequest: {
@@ -2078,6 +2231,18 @@ export interface components {
             changed_at: string | null;
             /** Log Message */
             log_message: string | null;
+            /**
+             * Container Id
+             * @default
+             */
+            container_id: string;
+            /**
+             * Actions
+             * @default []
+             */
+            actions: components["schemas"]["InstanceAction"][];
+            /** Redeploy Message */
+            redeploy_message: string | null;
         };
         /** WorkspaceCreate */
         WorkspaceCreate: {
@@ -3777,6 +3942,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerWatchRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_redeploy_api_workspaces__workspace_id__servers__server_id__instances__name__redeploy_get: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RedeployCheckRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    act_on_instance_api_workspaces__workspace_id__servers__server_id__instances__name___action__post: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                action: components["schemas"]["InstanceAction"];
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionAsk"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionRead"];
                 };
             };
             /** @description Validation Error */

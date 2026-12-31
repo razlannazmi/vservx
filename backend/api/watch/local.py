@@ -30,6 +30,15 @@ def in_container(root: Path = Path("/")) -> bool:
     return (root / ".dockerenv").exists() or (root / "run/.containerenv").exists()
 
 
+def runs_as_service(root: Path = Path("/")) -> bool:
+    """True when systemd runs vservx as a service. Stopping it then ends every command it started here."""
+    try:
+        groups = (root / "proc/self/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    return any(group.rsplit("/", 1)[-1].endswith(".service") for group in groups)
+
+
 def container_hints(root: Path = Path("/")) -> dict[str, str]:
     """For each part of the host that vservx can't see from inside its container, what to change.
     Empty outside a container. Keys: docker, systemd, pid, gpus, journal."""
@@ -66,15 +75,17 @@ class LocalShell:
     def __init__(self, timeout: float) -> None:
         self._timeout = timeout
 
-    async def run(self, command: str, stdin: str | None = None) -> CommandResult:
+    async def run(self, command: str, stdin: str | None = None, timeout: float | None = None) -> CommandResult:
         process = await asyncio.create_subprocess_exec(
             "/bin/sh", "-c", command,
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            # An action has a limit of its own, and Ctrl-C on a vservx started by hand shouldn't end it too.
+            start_new_session=timeout is not None,
         )
         try:
             stdout, stderr = await asyncio.wait_for(
-                process.communicate(stdin.encode() if stdin is not None else None), self._timeout)
+                process.communicate(stdin.encode() if stdin is not None else None), timeout or self._timeout)
         except BaseException:
             # A timeout, or the watch being cancelled: don't leave the command running.
             if process.returncode is None:

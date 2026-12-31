@@ -29,7 +29,7 @@ class RawLaunch:
     mounts: tuple[Mapping[str, Any], ...]
     user: str
     workdir: str
-    # project, working_dir, config_files: docker compose's labels, "" when absent.
+    # project, service, oneoff, working_dir, config_files, environment_file: docker compose's labels, "" when absent.
     compose: Mapping[str, str]
     # True when the server's Docker could only send env names.
     env_values_hidden: bool
@@ -44,7 +44,8 @@ class Container:
     image: str
     # Path then Args. May hold --api-key, so it's never shown or logged.
     command: list[str] = field(repr=False)
-    # Docker's State.Status: running, restarting, paused, exited, dead, created or removing.
+    # Docker's State.Status: running, restarting, paused, exited, dead, created or removing. Or stopping: a systemd
+    # unit whose processes haven't all ended yet, which counts as stopped.
     status: str
     exit_code: int | None
     oom_killed: bool

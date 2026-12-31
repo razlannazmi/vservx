@@ -21,6 +21,11 @@ export const ROLE_COVERAGE: { label: string; roles: WorkspaceRole[] }[] = [
   { label: "Add, edit and delete servers", roles: ["operator", "owner"] },
   { label: "Add, replace and delete saved keys", roles: ["operator", "owner"] },
   { label: "Accept a changed host key", roles: ["operator", "owner"] },
+  {
+    label: "Start, stop, restart, force kill and redeploy instances, where the owner allows it",
+    roles: ["operator", "owner"],
+  },
+  { label: "Allow actions on a server", roles: ["owner"] },
   { label: "Add and remove members, change their roles", roles: ["owner"] },
   { label: "Rename, hand over or delete the workspace", roles: ["owner"] },
   // The owner hands the workspace over first.

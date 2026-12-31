@@ -67,6 +67,34 @@ def test_wrapper_unit_counts_only_when_it_runs_vllm(watching, client, api, w, ss
     assert [g["instances"] for g in view["gpus"]] == [[], ["vllm-wrap.service"]]
 
 
+def test_running_service_with_a_broken_unit_file_stays(watching, client, api, w, sshd, fake_vllm):
+    host = SystemdHost(fake_vllm)
+    host.units, host.files = "llama.service loaded active running x\n", ""
+    host.show = _vllm(fake_vllm.port, "llama.service")
+    host.procs = {"/system.slice/llama.service": f"4100 python /opt/venv/bin/vllm serve {MODEL} --port {fake_vllm.port}\n"}
+    _, get_view = _watch(api, w, sshd, host)
+    found = wait_for(get_view, _ready)["found_at"]
+    # systemd read a bad edit: it gives no ExecStart any more, while vLLM runs on.
+    host.show = "\n".join("LoadState=bad-setting" if line.startswith("LoadState=") else line
+                          for line in host.show.split("\n") if not line.startswith("ExecStart="))
+    view = wait_for(get_view, lambda v: v["found_at"] > found)
+    assert [(i["name"], i["state"], i["model"]) for i in view["instances"]] == [("llama.service", "ready", MODEL)]
+
+
+def test_running_service_with_an_unread_unit_file_is_found_by_its_processes(watching, client, api, w, sshd, fake_vllm):
+    host = SystemdHost(fake_vllm)
+    host.units, host.files = "llama.service loaded active running x\nweb.service loaded active running y\n", ""
+    # Both files were already broken when vservx first looked.
+    host.show = "\n".join(line for line in (_vllm(1, "llama.service", load="bad-setting") + "\n"
+                                            + _vllm(1, "web.service", load="bad-setting")).split("\n")
+                          if not line.startswith("ExecStart="))
+    host.procs = {"/system.slice/llama.service": f"4100 python /opt/venv/bin/vllm serve {MODEL} --port {fake_vllm.port}\n",
+                  "/system.slice/web.service": "4200 nginx\n"}
+    _, get_view = _watch(api, w, sshd, host)
+    view = wait_for(get_view, _ready)
+    assert [(i["name"], i["model"]) for i in view["instances"]] == [("llama.service", MODEL)]
+
+
 def test_system_and_user_units_with_same_name_are_both_shown(watching, client, api, w, sshd, fake_vllm):
     host = SystemdHost(fake_vllm)
     host.units, host.files = "vllm.service loaded active running x\n", ""

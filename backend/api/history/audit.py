@@ -19,7 +19,7 @@ from api.models import Server, User, Workspace
 UNKNOWN_ACCOUNT = "unknown account"
 
 
-def record_audit(
+def audit_entry(
     request: Request,
     action: str,
     *,
@@ -29,11 +29,8 @@ def record_audit(
     target: str | None = None,
     result: str = "ok",
     detail: dict[str, Any] | None = None,
-) -> None:
-    history: HistoryStore = request.app.state.history
-    if not history.persistent:
-        return
-    history.write(AuditEntry(
+) -> AuditEntry:
+    return AuditEntry(
         at=utcnow(),
         action=action,
         result=result,
@@ -45,7 +42,14 @@ def record_audit(
         client_ip=client_ip(request),
         target=target,
         detail=detail or {},
-    ))
+    )
+
+
+def record_audit(request: Request, action: str, **fields: Any) -> None:
+    """Write the entry audit_entry makes of these fields."""
+    history: HistoryStore = request.app.state.history
+    if history.persistent:
+        history.write(audit_entry(request, action, **fields))
 
 
 def changed_fields(before: dict[str, Any], row: object) -> list[str]:

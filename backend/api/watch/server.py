@@ -52,6 +52,8 @@ from api.snapshots.fingerprint import fingerprint
 from api.snapshots.recorder import REMOVED_ROW_DAYS, Seen, SnapshotRecorder
 from api.ssh.connect import Hop, connect_chain
 from api.watch import local
+from api.watch.actions import ActionHost, ActionTarget, Outcome, SudoState, actions_for
+from api.watch.compose import RUNS_AS_SERVICE, is_passing, read_source
 from api.watch.docker import (
     PS_ARGS,
     DockerAccess,
@@ -130,6 +132,8 @@ LOG_READ_TIMED_OUT = "reading it timed out"
 _NO_SYSTEMD = ("System has not been booted with systemd", "Failed to connect to bus")
 # A unit with processes: one whose unit file is gone is still shown while these last.
 _ACTIVE = frozenset({"active", "reloading", "activating", "deactivating"})
+# Its container or unit isn't running, and nothing is starting it again.
+_ENDED = frozenset({InstanceState.STOPPED, InstanceState.CRASHED})
 # What a confirmed wrapper script runs, while it isn't running: the name-based rule is vLLM's.
 _WRAPPED = VLLM()
 
@@ -231,16 +235,33 @@ def usage_read(point: UsagePoint) -> UsagePointRead:
                           tokens_out_per_s=point.tokens_out_per_s, ttft_seconds=point.ttft_seconds)
 
 
+@dataclass
+class EndedRun:
+    """A run of an instance that vservx ended itself, or tried to: it reads Stopped, whatever vLLM's exit code.
+    Starting the instance again begins another run, with another started_at."""
+
+    container_id: str
+    started_at: datetime | None
+    # When its stop or kill had worked. The first discovery after that shows which run it ended: a container that
+    # keeps crashing may have begun another since it was last read.
+    done_at: datetime | None = None
+    # When an action that may still finish is given up on: a run that's alive after that wasn't ended.
+    until: datetime | None = None
+
+
 class ServerWatch:
     def __init__(self, config: WatchConfig, settings: Settings, limiter: asyncio.Semaphore,
                  histories: dict[str, UsageHistory], recorder: SnapshotRecorder | None = None,
-                 history: HistoryStore | None = None) -> None:
-        """`histories` (instance_key -> history) belongs to the caller, so it outlives this
+                 history: HistoryStore | None = None,
+                 ended: dict[str, EndedRun] | None = None) -> None:
+        """`histories` and `ended` (instance_key -> history or run) belong to the caller, so they outlive this
         watch when the server's settings change and a new one takes over. `recorder` writes launch
         snapshots; without one, none are taken. `history` gets usage and GPU readings, state
         changes and, while it's persistent, the instances' output; without one, nothing is kept
         beyond `histories`."""
         self.config = config
+        self._ended = ended if ended is not None else {}
+        self._sudo = SudoState(config.sudo_password)
         self._recorder = recorder
         self._history = history
         # State changes are written only once the last run's states are read back (resume).
@@ -292,6 +313,7 @@ class ServerWatch:
         this_machine = config.kind is ServerKind.THIS_MACHINE
         self._hints = local.container_hints() if this_machine else {}
         self._in_container = this_machine and local.in_container()
+        self._runs_as_service = this_machine and local.runs_as_service()
         # Set when run() has ended for good.
         self.stopped_at: datetime | None = None
         self._state = WatchState.CHECKING
@@ -317,6 +339,12 @@ class ServerWatch:
         self._read_at: datetime | None = None
         self._last_discovery: datetime | None = None
         self._discovery_due = True
+        # Until then every round looks for instances: an action may still be finishing on the server.
+        self._looking_until: datetime | None = None
+        # How many discoveries have begun, and that number as of the last finished round: a waiter can wake
+        # after the next round has begun another.
+        self._discoveries = 0
+        self._discoveries_done = 0
         self._wake = asyncio.Event()
         self._round_done = asyncio.Event()
 
@@ -355,6 +383,36 @@ class ServerWatch:
         except TimeoutError:
             pass
 
+    async def look_again(self, reread_logs: str | None = None) -> bool:
+        """Look for instances now. True once a discovery that began after this call is done; False when the
+        server can't be read. `reread_logs` is an instance_key whose newest output is read into the store
+        in the same round."""
+        if self._shell is None:
+            return False
+        if reread_logs is not None:
+            self._log_read_at.pop(reread_logs, None)
+        loop = asyncio.get_running_loop()
+        before = self._discoveries
+        self._discovery_due = True
+        deadline = loop.time() + 2 * self._round_limit
+        while (left := deadline - loop.time()) > 0:
+            done = self._round_done
+            self._wake.set()
+            try:
+                await asyncio.wait_for(done.wait(), left)
+            except TimeoutError:
+                break
+            if self._shell is None or self._state is not WatchState.CONNECTED:
+                return False
+            if self._discoveries_done > before:
+                return True
+        return False
+
+    def keep_looking(self) -> None:
+        """An action whose end vservx didn't see may still finish on the server: look for instances at every round,
+        for as long as an action may take."""
+        self._looking_until = utcnow() + timedelta(seconds=self._settings.action_timeout_seconds)
+
     def _set_state(self, state: WatchState, message: str | None) -> None:
         # "since" is when the state began: an unreachable server stays unreachable since its first failure.
         if state is not self._state:
@@ -386,6 +444,9 @@ class ServerWatch:
             await self._rounds(shell)
         finally:
             self._shell = None
+            # No round follows on this connection: whoever waits for one is told now.
+            self._round_done.set()
+            self._round_done = asyncio.Event()
 
     async def _rounds(self, shell: ServerShell) -> None:
         loop = asyncio.get_running_loop()
@@ -414,7 +475,8 @@ class ServerWatch:
     async def _round(self, shell: ServerShell) -> None:
         overdue = (self._last_discovery is None or utcnow() - self._last_discovery
                    >= timedelta(seconds=self._settings.discovery_interval_seconds))
-        if self._discovery_due or overdue:
+        unsettled = self._looking_until is not None and utcnow() < self._looking_until
+        if self._discovery_due or overdue or unsettled:
             await self._discover(shell)
         await self._probe_all(shell, [instance for instance in self._instances.values()
                                       if instance.container.status == "running"])
@@ -422,11 +484,13 @@ class ServerWatch:
         await self._read_logs(shell)
         self._record_states()
         self._read_at = utcnow()
+        self._discoveries_done = self._discoveries
 
     # Looking for instances
 
     async def _discover(self, shell: ServerShell) -> None:
         self._discovery_due = False
+        self._discoveries += 1
         self._last_discovery = utcnow()
         await self._resume()
         self._found = {}
@@ -440,6 +504,7 @@ class ServerWatch:
         if not read:
             return  # nothing could be read: keep what's known
         self._sources_read |= read.keys()
+        self._check_ended(read)
         containers = [container for found in read.values() for container in found]
         found = set()
         for container in containers:
@@ -450,11 +515,11 @@ class ServerWatch:
             if known is None or known.container.started_at != container.started_at:
                 # New, or restarted: it has to become healthy again, and its version may have changed.
                 self._instances[key] = _Instance(
-                    container, framework, framework.describe(container), instance_state(container, None, False))
+                    container, framework, framework.describe(container), self._state_of(container, None, False))
                 continue
             known.container, known.spec = container, framework.describe(container)
             if container.status != "running":
-                known.state, known.message = instance_state(container, None, known.ever_ready), None
+                known.state, known.message = self._state_of(container, None, known.ever_ready), None
         for key, instance in list(self._instances.items()):
             # A source that wasn't read keeps what's known of it.
             if instance.container.source in read and key not in found:
@@ -489,7 +554,7 @@ class ServerWatch:
             return None  # keep what's known rather than lose every instance's history to one bad answer
         containers = []
         for container in parse_inspect(inspected.stdout, env_values_hidden=self._env_names_only):
-            if (framework := frameworks.get(container.name)) is not None:
+            if (framework := frameworks.get(container.name)) is not None and not is_passing(container):
                 self._found[instance_key(container.source, container.name)] = framework
                 containers.append(container)
         return containers
@@ -504,6 +569,82 @@ class ServerWatch:
             self._env_names_only = True
             result = await run_docker(shell, self._docker, inspect_args(names, False), sudo_password)
         return result
+
+    # Acting on instances
+
+    def action_host(self) -> ActionHost | None:
+        """The open connection for an action to run over; None while not connected."""
+        return ActionHost(self._shell, self._docker, self._sudo) if self._shell is not None else None
+
+    def action_target(self, key: str) -> ActionTarget | None:
+        """The instance as last found."""
+        instance = self._instances.get(key)
+        return self._target(instance) if instance is not None else None
+
+    def _target(self, instance: _Instance) -> ActionTarget:
+        container = instance.container
+        compose = None
+        if container.source is InstanceSource.DOCKER:
+            compose = read_source(container, self._image_defaults.get(container.image_id))
+            if self._runs_as_service and not isinstance(compose, str):
+                compose = RUNS_AS_SERVICE
+        secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
+        return ActionTarget(container, instance.state, compose, secrets)
+
+    def ending(self, key: str) -> EndedRun | None:
+        """vservx is about to end the instance's run. None when it has ended already: how it reads doesn't change."""
+        instance = self._instances.get(key)
+        if instance is None or (instance.state in _ENDED and instance.container.status != "stopping"):
+            return None
+        run = self._ended[key] = EndedRun(instance.container.id, instance.container.started_at)
+        return run
+
+    def ended(self, key: str, run: EndedRun, outcome: Outcome, stays_down: bool) -> None:
+        """How the action that `ending` was called for went. `stays_down`: nothing starts it again, as after a stop
+        or a kill."""
+        if not outcome.ok and not outcome.unsettled:
+            # It wasn't ended after all: its exit code decides.
+            self._ended.pop(key, None)
+            return
+        if outcome.unsettled:
+            run.until = utcnow() + timedelta(seconds=self._settings.action_timeout_seconds)
+        elif stays_down:
+            run.done_at = utcnow()
+        # Put back when a discovery meanwhile saw another run and dropped it.
+        self._ended[key] = run
+
+    def _check_ended(self, read: dict[InstanceSource, list[Container]]) -> None:
+        """Keep only the ended runs that this discovery's containers are still at, and that would read as a crash."""
+        containers = {instance_key(source, container.name): container
+                      for source, found in read.items() for container in found}
+        for key, run in list(self._ended.items()):
+            if split_instance_key(key)[0] not in read:
+                continue
+            container = containers.get(key)
+            if container is None or container.id != run.container_id:
+                del self._ended[key]
+                continue
+            state = instance_state(container, None, False)
+            over = state in _ENDED
+            if run.done_at is not None:
+                if self._last_discovery is None or self._last_discovery < run.done_at:
+                    continue  # read before the action was done
+                run.done_at = None
+                if over:
+                    run.started_at = container.started_at
+            given_up = run.until is not None and utcnow() >= run.until
+            # Kept, it would hide a start that fails before vLLM runs: like an unloaded unit, that has no started_at.
+            stopped_cleanly = state is InstanceState.STOPPED and container.status != "stopping"
+            if stopped_cleanly or container.started_at != run.started_at or (given_up and not over):
+                del self._ended[key]
+
+    def _state_of(self, container: Container, probe: Probe | None, ever_ready: bool) -> InstanceState:
+        state = instance_state(container, probe, ever_ready)
+        run = self._ended.get(instance_key(container.source, container.name))
+        if state is InstanceState.CRASHED and run is not None \
+                and (container.id, container.started_at) == (run.container_id, run.started_at):
+            return InstanceState.STOPPED
+        return state
 
     # Looking for systemd services
 
@@ -631,9 +772,11 @@ class ServerWatch:
         # Known and stopped: still there, whatever its name, even with no ExecStart (a bad setting, masked).
         if confirmed is not None and not running:
             return info.argv, confirmed, None
-        if "vllm" not in info.name.lower() or not running:
+        # A wrapper script is looked into only when its name says vLLM. A unit that runs without an ExecStart always
+        # is: systemd couldn't read its file again after it was started.
+        if confirmed is None and (not running or (info.argv and "vllm" not in info.name.lower())):
             return None
-        # A wrapper script: whether it runs vLLM, or a container, shows only in its processes.
+        # Whether it runs vLLM, or a container, shows only in its processes.
         command = cgroup_command(info.control_group)
         processes = parse_processes((await shell.run(command)).stdout) if command is not None else []
         if any(docker_wrapped(argv) for _, argv in processes):
@@ -825,7 +968,7 @@ class ServerWatch:
             except (PortClosed, CantReachPort, TimeoutError) as exc:
                 # A hiccup between the health check and the metrics; the next round reads them.
                 problem = f"couldn't read usage: {exc or type(exc).__name__}"
-        instance.state = instance_state(instance.container, probe, instance.ever_ready)
+        instance.state = self._state_of(instance.container, probe, instance.ever_ready)
         if probe is Probe.PORT_CLOSED and self._in_container:
             message = USE_HOST_NETWORKING
         instance.message = message
@@ -1088,6 +1231,7 @@ class ServerWatch:
         key = self._key(instance)
         history = self._histories.get(key)
         latest = history.latest if history else None
+        target = self._target(instance)
         return WatchedInstanceRead(
             name=container.name,
             source=container.source,
@@ -1109,6 +1253,9 @@ class ServerWatch:
             running_trend=[point.running for point in history.points] if history else [],
             changed_at=self._changed_at.get(key),
             log_message=self._log_messages.get(key),
+            container_id=container.id,
+            actions=actions_for(target),
+            redeploy_message=target.compose if isinstance(target.compose, str) else None,
         )
 
     def view(self) -> ServerWatchRead:

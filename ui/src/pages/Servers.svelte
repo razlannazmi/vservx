@@ -9,7 +9,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { phone } from "$lib/layout.svelte";
   import { duration, easeOut } from "$lib/motion";
-  import { canOperate } from "$lib/permissions";
+  import { canOperate, isOwner } from "$lib/permissions";
   import { every } from "$lib/poll";
   import { navigate } from "$lib/router.svelte";
   import { WATCH_POLL_MS, type InstanceRef } from "$lib/watch";
@@ -30,6 +30,7 @@
   let editing = $state<ServerRead | null>(null);
 
   const operator = $derived(canOperate(workspace.role));
+  const owner = $derived(isOwner(workspace.role));
   const regular = $derived(servers.filter((each) => !each.jump_only));
   const jumpHosts = $derived(servers.filter((each) => each.jump_only));
   const selected = $derived(servers.find((each) => each.id === serverId) ?? null);
@@ -162,6 +163,7 @@
             {servers}
             {keys}
             {operator}
+            {owner}
             onEdit={edit}
             onChanged={changed}
             {instance}
@@ -177,6 +179,7 @@
   bind:open={dialogOpen}
   workspaceId={workspace.id}
   server={editing}
+  {owner}
   {servers}
   {keys}
   onSaved={saved}

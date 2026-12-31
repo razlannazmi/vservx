@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from api.auth import get_current_user
 from api.routers import (
     accounts,
+    actions,
     admin,
     auth,
     database,
@@ -33,6 +34,7 @@ protected.include_router(workspaces.router)
 protected.include_router(servers.router)
 protected.include_router(ssh_keys.router)
 protected.include_router(watch.router)
+protected.include_router(actions.router)
 protected.include_router(thresholds.router)
 protected.include_router(snapshots.router)
 protected.include_router(history.router)

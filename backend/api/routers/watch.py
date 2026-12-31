@@ -7,11 +7,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 
-from api.auth import CurrentUserDep, WorkspaceAccessDep, workspace_access
+from api.auth import CurrentUserDep, WorkspaceAccess, WorkspaceAccessDep, workspace_access
 from api.config import get_settings
 from api.db.base import utcnow
 from api.db.deps import SessionDep
-from api.enums import InstanceSource
+from api.enums import ActionResult, InstanceSource, WatchState, WorkspaceRole
 from api.history.deps import HistoryDep
 from api.history.types import LOG_LEVELS, LogLevel, LogLine, LogQuery, SeriesRef, Span, split_before
 from api.models import Server, User
@@ -25,6 +25,7 @@ from api.schemas.history import (
     StateChangeRead,
 )
 from api.schemas.watch import InstanceHistoryRead, ServerWatchRead, WatchSummaryRead
+from api.service.actions import ActionRunner
 from api.service.servers import can_see_this_machine
 from api.watch.server import usage_read
 from api.watch.watcher import Watcher
@@ -37,6 +38,13 @@ def _watcher(request: Request) -> Watcher:
 
 
 WatcherDep = Annotated[Watcher, Depends(_watcher)]
+
+
+def _actions(request: Request) -> ActionRunner:
+    return request.app.state.actions
+
+
+ActionsDep = Annotated[ActionRunner, Depends(_actions)]
 
 
 def _utc(at: datetime) -> datetime:
@@ -105,7 +113,7 @@ BeforeDep = Annotated[str | None, Depends(_before)]
 MaxPointsDep = Annotated[int, Depends(_max_points)]
 
 
-async def _visible_server(session: SessionDep, access: WorkspaceAccessDep, user: User, server_id: int) -> Server:
+async def visible_server(session: SessionDep, access: WorkspaceAccessDep, user: User, server_id: int) -> Server:
     """The server, or 404 when it's this machine and the user may not see it."""
     server = await get_server_or_404(session, access, server_id)
     if not await can_see_this_machine(session, server, user):
@@ -121,11 +129,27 @@ async def list_watch_summaries(access: WorkspaceAccessDep, session: SessionDep, 
     return [watcher.summary(server_id) for server_id in server_ids]
 
 
+def _with_actions(view: ServerWatchRead, server: Server, access: WorkspaceAccess,
+                  runner: ActionRunner) -> ServerWatchRead:
+    """The view with why actions are off, and what's running or ran last."""
+    view.actions_off = runner.off(server, view.state)
+    # While this machine's owner is no admin, nothing about what runs on it is shown.
+    latest = runner.latest(server.uid) if view.state is not WatchState.NEEDS_ADMIN_OWNER else []
+    busy = {(read.source, read.name) for read in latest if read.result is ActionResult.RUNNING}
+    for instance in view.instances:
+        if view.actions_off is not None or (instance.source, instance.name) in busy:
+            instance.actions = []
+    if not access.role.at_least(WorkspaceRole.OPERATOR):
+        latest = [read.model_copy(update={"message": None}) for read in latest]
+    view.latest_actions = latest
+    return view
+
+
 @router.get("/servers/{server_id}/watch", response_model=ServerWatchRead)
 async def get_server_watch(server_id: int, access: WorkspaceAccessDep, session: SessionDep,
-                           watcher: WatcherDep) -> ServerWatchRead:
-    await get_server_or_404(session, access, server_id)
-    return watcher.view(server_id)
+                           watcher: WatcherDep, actions: ActionsDep) -> ServerWatchRead:
+    server = await get_server_or_404(session, access, server_id)
+    return _with_actions(watcher.view(server_id), server, access, actions)
 
 
 @router.get("/servers/{server_id}/instances/{name}/history", response_model=InstanceHistoryRead)
@@ -134,7 +158,7 @@ async def get_instance_history(server_id: int, name: str, access: WorkspaceAcces
                                max_points: MaxPointsDep,
                                source: InstanceSource = InstanceSource.DOCKER) -> InstanceHistoryRead:
     """An instance's usage over the span. From memory, marked degraded, while the store can't answer."""
-    server = await _visible_server(session, access, user, server_id)
+    server = await visible_server(session, access, user, server_id)
     if not watcher.knows_instance(server_id, source, name):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
     usage = await history.usage(SeriesRef(server.uid, source, name), span, max_points)
@@ -148,7 +172,7 @@ async def get_instance_history(server_id: int, name: str, access: WorkspaceAcces
 async def get_gpu_history(server_id: int, access: WorkspaceAccessDep, session: SessionDep, user: CurrentUserDep,
                           history: HistoryDep, span: SpanDep, max_points: MaxPointsDep) -> GpuHistoryRead:
     """Each GPU's readings over the span. From memory, marked degraded, while the store can't answer."""
-    server = await _visible_server(session, access, user, server_id)
+    server = await visible_server(session, access, user, server_id)
     gpus = await history.gpus(server.uid, span, max_points)
     return GpuHistoryRead(
         interval_seconds=get_settings().usage_interval_seconds, resolution_seconds=gpus.resolution_seconds,
@@ -170,7 +194,7 @@ async def list_events(server_id: int, access: WorkspaceAccessDep, session: Sessi
     - With `name` (and `source`): that instance's only.
     - Needs a history store (409 without one).
     """
-    server = await _visible_server(session, access, user, server_id)
+    server = await visible_server(session, access, user, server_id)
     series = SeriesRef(server.uid, source, name) if name is not None else None
     return [StateChangeRead(at=change.at, source=change.series.source if change.series else None,
                             name=change.series.name if change.series else None, from_state=change.from_state,
@@ -202,7 +226,7 @@ async def list_instance_logs(server_id: int, name: str, access: WorkspaceAccessD
     - With a history store: what's stored over the span, `limit` lines a page; `before` asks for the next page.
     - Without one: its newest `tail` lines, read now and not kept.
     """
-    server = await _visible_server(session, access, user, server_id)
+    server = await visible_server(session, access, user, server_id)
     if not watcher.knows_instance(server_id, source, name):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
     q = q or None
@@ -217,7 +241,7 @@ async def list_instance_logs(server_id: int, name: str, access: WorkspaceAccessD
 # Open to every member: it only reads, and it's limited to once every few seconds per server.
 @router.post("/servers/{server_id}/refresh", response_model=ServerWatchRead)
 async def refresh_server(server_id: int, access: WorkspaceAccessDep, session: SessionDep,
-                         watcher: WatcherDep) -> ServerWatchRead:
+                         watcher: WatcherDep, actions: ActionsDep) -> ServerWatchRead:
     """Look for instances on the server now."""
-    await get_server_or_404(session, access, server_id)
-    return await watcher.refresh(server_id)
+    server = await get_server_or_404(session, access, server_id)
+    return _with_actions(await watcher.refresh(server_id), server, access, actions)

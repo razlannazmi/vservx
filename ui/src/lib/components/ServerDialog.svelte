@@ -3,6 +3,7 @@
   import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import { slide } from "svelte/transition";
+  import { canAllowActions } from "$lib/actions";
   import {
     api,
     errorMessage,
@@ -25,13 +26,15 @@
   import * as Select from "$lib/components/ui/select/index.js";
   import { Switch } from "$lib/components/ui/switch/index.js";
   import { duration, easeOut } from "$lib/motion";
+  import { forgottenNote, passwordsStay, sudoPasswordStays } from "$lib/servers";
   import { session } from "$lib/session.svelte";
 
-  // With `server`, the dialog edits it; otherwise it adds a new one.
+  // With `server`, the dialog edits it; otherwise it adds a new one. `owner`: this person owns the workspace.
   let {
     open = $bindable(false),
     workspaceId,
     server = null,
+    owner,
     servers,
     keys,
     onSaved,
@@ -41,6 +44,7 @@
     open?: boolean;
     workspaceId: number;
     server?: ServerRead | null;
+    owner: boolean;
     servers: ServerRead[];
     keys: SavedKeyRead[];
     onSaved: (server: ServerRead) => void | Promise<void>;
@@ -51,6 +55,7 @@
   const PASSWORD = "password";
   const NEW_KEY = "new-key";
   const DIRECT = "direct";
+  const RETYPE = "This server's address, user or route changed, so type it again.";
   const KIND_WORDS: Record<ServerKind, string> = { ssh: "Over SSH", this_machine: "This machine" };
 
   let kind = $state<ServerKind>("ssh");
@@ -66,7 +71,7 @@
   // "password", or a saved key's id.
   let signsIn = $state(PASSWORD);
   let password = $state("");
-  // Used only to run docker ps / docker inspect through sudo.
+  // Used only to run docker, and systemctl for actions, through sudo.
   let sudoPassword = $state("");
   let removeSudoPassword = $state(false);
   let jump = $state(DIRECT);
@@ -74,6 +79,9 @@
   // Store vLLM's per-request lines. Turning it on asks first: they can include prompts.
   let keepRequests = $state(false);
   let confirmingRequests = $state(false);
+  // Whether operators may act on the server's instances. Turning it on asks first.
+  let allowActions = $state(false);
+  let confirmingActions = $state(false);
   let result = $state<ConnectionTestResult | null>(null);
   let saving = $state(false);
   let testing = $state(false);
@@ -84,12 +92,22 @@
 
   const isAdmin = $derived(session.user?.role === "admin");
   const local = $derived(kind === "this_machine");
-  // Anyone but an app admin who edits this machine can only rename it.
+  // Anyone but an app admin who edits this machine can only rename it and set its switches.
   const renameOnly = $derived(!isAdmin && server?.kind === "this_machine");
   const usesKey = $derived(signsIn !== PASSWORD);
+  const jumpId = $derived(jump === DIRECT ? null : Number(jump));
+  // The settings may now lead to another machine, so nothing stored for this one carries over.
+  const next = $derived({ kind, host: host.trim(), port: port ?? 22, username: username.trim(), jump: jumpId });
+  const moved = $derived(server !== null && !passwordsStay(server, next));
+  const forgotten = $derived(server && moved ? forgottenNote(server, servers) : null);
   // Stored secrets never reach the browser: an empty field keeps the saved password.
-  const keepsPassword = $derived(!usesKey && server?.auth_type === "password" && server.has_password);
-  const keepsSudoPassword = $derived(server?.has_sudo_password ?? false);
+  const hasPassword = $derived(!usesKey && server?.auth_type === "password" && server.has_password);
+  const keepsPassword = $derived(hasPassword && !moved);
+  const hasSudoPassword = $derived(server?.has_sudo_password ?? false);
+  const keepsSudoPassword = $derived(hasSudoPassword && server !== null && sudoPasswordStays(server, next));
+  const canAllow = $derived(server !== null && canAllowActions(kind, owner, isAdmin));
+  // Allowed for the machine and user that were there before, so the API turns it off with either.
+  const actionsReset = $derived(server !== null && server.allow_actions && !sudoPasswordStays(server, next));
   const signsInLabel = $derived(
     usesKey ? `Saved key “${keys.find((each) => String(each.id) === signsIn)?.name ?? "…"}”` : "Password",
   );
@@ -135,12 +153,18 @@
     jump = server?.jump_server_id != null ? String(server.jump_server_id) : DIRECT;
     jumpOnly = server?.jump_only ?? false;
     keepRequests = server?.keep_request_logs ?? false;
+    allowActions = server?.allow_actions ?? false;
     result = null;
   }
 
   function switchRequests(checked: boolean) {
     if (checked) confirmingRequests = true;
     else keepRequests = false;
+  }
+
+  function switchActions(checked: boolean) {
+    if (checked && !server?.allow_actions) confirmingActions = true;
+    else allowActions = checked;
   }
 
   // "Add a new key…" opens the key dialog and keeps the current choice until a key is saved.
@@ -167,14 +191,17 @@
       auth_type: usesKey ? "key" : "password",
       ssh_key_id: usesKey ? Number(signsIn) : null,
       password: usesKey ? null : password,
-      jump_server_id: jump === DIRECT ? null : Number(jump),
+      jump_server_id: jumpId,
       jump_only: jumpOnly,
       keep_request_logs: keepRequests,
     };
   }
 
   function changes(): ServerUpdate {
-    if (renameOnly) return { name: name.trim(), keep_request_logs: keepRequests };
+    // Sent only when it was changed: turning it on is refused for most people.
+    const actions: ServerUpdate =
+      server && !actionsReset && allowActions !== server.allow_actions ? { allow_actions: allowActions } : {};
+    if (renameOnly) return { name: name.trim(), keep_request_logs: keepRequests, ...actions };
     const { password: typed, ...rest } = settings();
     // An empty sudo password field keeps the saved one; the tick removes it.
     const sudo: ServerUpdate = removeSudoPassword
@@ -183,9 +210,9 @@
         ? { sudo_password: sudoPassword }
         : {};
     // Switching to a key clears the stored password; an empty password field keeps it.
-    if (local) return { name: rest.name, kind, keep_request_logs: keepRequests, ...sudo };
-    if (usesKey) return { ...rest, ...sudo, password: null };
-    return typed ? { ...rest, ...sudo, password: typed } : { ...rest, ...sudo };
+    if (local) return { name: rest.name, kind, keep_request_logs: keepRequests, ...sudo, ...actions };
+    if (usesKey) return { ...rest, ...sudo, ...actions, password: null };
+    return typed ? { ...rest, ...sudo, ...actions, password: typed } : { ...rest, ...sudo, ...actions };
   }
 
   async function test() {
@@ -328,6 +355,8 @@
             />
             {#if keepsPassword}
               <p class="text-xs text-muted-foreground">Leave it empty to keep the saved password.</p>
+            {:else if hasPassword}
+              <p class="text-xs text-muted-foreground">{RETYPE}</p>
             {/if}
           </div>
         {/if}
@@ -357,7 +386,7 @@
               class="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
               transition:slide={{ duration: duration(150), easing: easeOut }}
             >
-              Only if Docker needs it.
+              Only if Docker needs it, or actions on systemd services do.
             </p>
           {/if}
           <Input
@@ -365,17 +394,20 @@
             type="password"
             autocomplete="new-password"
             placeholder={keepsSudoPassword && !removeSudoPassword ? "Unchanged" : undefined}
+            required={hasSudoPassword && !keepsSudoPassword && !removeSudoPassword}
             disabled={removeSudoPassword}
             bind:value={sudoPassword}
           />
           {#if keepsSudoPassword}
             <p class="text-xs text-muted-foreground">Leave it empty to keep the saved sudo password.</p>
+          {:else if hasSudoPassword}
+            <p class="text-xs text-muted-foreground">{RETYPE}</p>
           {:else if !usesKey && !local}
             <p class="text-xs text-muted-foreground">Leave empty to use the sign-in password.</p>
           {/if}
         </div>
 
-        {#if keepsSudoPassword}
+        {#if hasSudoPassword}
           <div class="flex items-center justify-between gap-4">
             <Label for="server-remove-sudo">Remove the saved sudo password</Label>
             <Switch id="server-remove-sudo" bind:checked={removeSudoPassword} />
@@ -416,6 +448,33 @@
         <Switch id="server-keep-requests" bind:checked={() => keepRequests, switchRequests} />
       </div>
 
+      {#if server}
+        <div class="flex items-center justify-between gap-4">
+          <Label for="server-allow-actions" class="flex-col items-start gap-1">
+            Allow actions
+            <span class="text-xs font-normal text-muted-foreground">
+              {#if actionsReset}
+                Turns off, because this server's address, user or route changed. Turn it on again after saving.
+              {:else}
+                Let operators start, stop, restart, force kill and redeploy this server's instances.
+                {#if !canAllow && !server.allow_actions}
+                  {kind === "this_machine" ? "An app admin" : "The workspace's owner"} can turn it on.
+                {/if}
+              {/if}
+            </span>
+          </Label>
+          <Switch
+            id="server-allow-actions"
+            disabled={actionsReset || (!canAllow && !server.allow_actions)}
+            bind:checked={() => allowActions && !actionsReset, switchActions}
+          />
+        </div>
+      {/if}
+
+      {#if forgotten}
+        <p role="status" class="rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-sm">{forgotten}</p>
+      {/if}
+
       {#if result}
         <ConnectionResult {result} />
       {/if}
@@ -447,6 +506,16 @@
   confirmLabel="Keep them"
   onConfirm={async () => {
     keepRequests = true;
+  }}
+/>
+
+<ConfirmDialog
+  bind:open={confirmingActions}
+  title="Allow actions?"
+  message="Every operator in this workspace will be able to stop, restart and kill the models on this server."
+  confirmLabel="Allow them"
+  onConfirm={async () => {
+    allowActions = true;
   }}
 />
 

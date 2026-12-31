@@ -1,10 +1,16 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.db import crypto
 from api.enums import AuthType
 from api.models import SavedKey, Server
+from api.service.connections import build_hops
 from tests.helpers import Db, FakeSSHD, Sshd, create_saved_key, make_key, public_line
 
 PASSWORD_SERVER = {"name": "gpu-1", "host": "10.0.0.1", "username": "ubuntu",
@@ -39,8 +45,8 @@ def test_passwords_stored_encrypted_and_never_returned(api: TestClient, w: str, 
     assert "hunter2" not in response.text and "sudo-secret" not in response.text
     assert "hunter2" not in db(lambda s: s.scalar(text("SELECT password FROM servers")))
     # Fields left out of an update stay as they were.
-    updated = api.patch(f"{w}/servers/{body['id']}", json={"host": "10.0.0.9"}).json()
-    assert (updated["host"], updated["name"], updated["has_sudo_password"]) == ("10.0.0.9", "gpu-1", True)
+    updated = api.patch(f"{w}/servers/{body['id']}", json={"name": "gpu-2"}).json()
+    assert (updated["name"], updated["host"], updated["has_sudo_password"]) == ("gpu-2", "10.0.0.1", True)
     stored = _stored(db, Server, body["id"])
     assert (stored.password, stored.sudo_password) == ("hunter2", "sudo-secret")
     assert api.patch(f"{w}/servers/{body['id']}", json={"sudo_password": None}).json()["has_sudo_password"] is False
@@ -72,8 +78,8 @@ def test_bad_jump_links_rejected(api: TestClient, w: str) -> None:
     b = _behind(api, w, "b", a)
 
     assert api.post(f"{w}/servers", json=PASSWORD_SERVER | {"jump_server_id": 999}).status_code == 422
-    assert api.patch(f"{w}/servers/{a}", json={"jump_server_id": a}).status_code == 422
-    assert api.patch(f"{w}/servers/{a}", json={"jump_server_id": b}).status_code == 422
+    assert api.patch(f"{w}/servers/{a}", json={"jump_server_id": a, "password": "hunter2"}).status_code == 422
+    assert api.patch(f"{w}/servers/{a}", json={"jump_server_id": b, "password": "hunter2"}).status_code == 422
     assert api.get(f"{w}/servers/{a}").json()["jump_server_id"] is None
 
 
@@ -85,7 +91,105 @@ def test_at_most_eight_jump_hosts(api: TestClient, w: str) -> None:
     assert api.post(f"{w}/servers", json=PASSWORD_SERVER | {"name": "s9", "jump_server_id": chain[-1]}).status_code == 422
     # Putting a jump host in front of s0 would give s8 nine.
     top = _behind(api, w, "top", None)
-    assert api.patch(f"{w}/servers/{chain[0]}", json={"jump_server_id": top}).status_code == 422
+    response = api.patch(f"{w}/servers/{chain[0]}", json={"jump_server_id": top, "password": "hunter2"})
+    assert response.status_code == 422 and "more than 8 jump hosts" in response.json()["detail"]
+
+
+# --- Stored passwords stay with the machine they were saved for
+
+
+def test_new_address_needs_passwords_again(api: TestClient, w: str, db: Db) -> None:
+    server_id = _create(api, w, PASSWORD_SERVER | {"sudo_password": "sudo-secret"})
+    path = f"{w}/servers/{server_id}"
+
+    for change in ({"host": "10.6.6.6"}, {"port": 2222}, {"host": "10.6.6.6", "password": "typed"}):
+        response = api.patch(path, json=change)
+        assert response.status_code == 422 and "again" in response.json()["detail"], change
+
+    assert _stored(db, Server, server_id).host == "10.0.0.1"
+    # Typed again, or removed.
+    moved = api.patch(path, json={"host": "10.0.0.9", "password": "typed", "sudo_password": None})
+    assert moved.status_code == 200 and moved.json()["has_sudo_password"] is False
+    assert _stored(db, Server, server_id).password == "typed"
+
+
+def test_untested_server_needs_password_again_for_new_jump_host(api: TestClient, w: str, db: Db) -> None:
+    jump, server_id = _behind(api, w, "jump", None), _create(api, w, PASSWORD_SERVER)
+    path = f"{w}/servers/{server_id}"
+
+    assert api.patch(path, json={"jump_server_id": jump}).status_code == 422
+    # With a recorded host key, the route can't change which machine gets the password.
+    _pin_other_key(db, server_id)
+    assert api.patch(path, json={"jump_server_id": jump}).status_code == 200
+
+
+def test_new_user_needs_sudo_password_again(api: TestClient, w: str, db: Db) -> None:
+    # Whoever signs in as the new user could put their own `sudo` in its PATH and read the password.
+    server_id = _create(api, w, PASSWORD_SERVER | {"sudo_password": "sudo-secret"})
+    path = f"{w}/servers/{server_id}"
+    _pin_other_key(db, server_id)
+
+    response = api.patch(path, json={"username": "mallory", "password": "own"})
+    assert response.status_code == 422 and "sudo password again" in response.json()["detail"]
+
+    assert api.patch(path, json={"username": "mallory", "password": "own", "sudo_password": "typed"}).status_code == 200
+    # Still the same machine.
+    assert _stored(db, Server, server_id).host_key is not None
+
+
+def test_moved_jump_host_resets_untested_servers_behind_it(api: TestClient, w: str, db: Db) -> None:
+    jump = _behind(api, w, "jump", None)
+    tested, untested = (_behind(api, w, name, jump, sudo_password="s3cret") for name in ("tested", "untested"))
+    beyond_tested, beyond_untested = _behind(api, w, "a", tested), _behind(api, w, "b", untested)
+    _pin_other_key(db, tested)
+    for server_id in (tested, untested):
+        api.patch(f"{w}/servers/{server_id}", json={"allow_actions": True})
+
+    assert api.patch(f"{w}/servers/{jump}", json={"host": "10.6.6.6", "password": "typed"}).status_code == 200
+
+    kept = {i: _stored(db, Server, i) for i in (tested, untested, beyond_tested, beyond_untested)}
+    # A recorded host key proves who gets the password, for that server and for those behind it.
+    assert (kept[tested].password, kept[tested].sudo_password) == ("hunter2", "s3cret")
+    assert kept[beyond_tested].password == "hunter2"
+    assert (kept[untested].password, kept[untested].sudo_password, kept[beyond_untested].password) == (None, None, None)
+    # Actions were allowed on the machine that was there before.
+    assert (kept[tested].allow_actions, kept[untested].allow_actions) == (True, False)
+
+
+def test_password_read_before_jump_host_moved_is_not_sent_through_it(api: TestClient, w: str, db: Db) -> None:
+    jump = _behind(api, w, "jump", None)
+    server_id = _behind(api, w, "gpu", jump)
+
+    async def test_meanwhile(session: AsyncSession) -> list[tuple[str, str | None]]:
+        server = await session.get(Server, server_id)
+        api.patch(f"{w}/servers/{jump}", json={"host": "10.6.6.6", "password": "typed"})
+        return [(hop.host, hop.password) for _, hop in await build_hops(session, server)]
+
+    assert db(test_meanwhile) == [("10.6.6.6", "typed"), ("10.0.0.1", None)]
+
+
+@contextmanager
+def _replaced_key_file() -> Iterator[None]:
+    """Stored passwords can't be decrypted inside the block; after it, the first key file is back."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(crypto, "_fernet", Fernet(Fernet.generate_key()))
+        yield
+
+
+def test_unreadable_passwords_are_cleared_too(api: TestClient, w: str, db: Db) -> None:
+    moved, new_user, removed = (_behind(api, w, name, None, sudo_password="s3cret") for name in ("a", "b", "c"))
+    behind = _behind(api, w, "behind", moved, sudo_password="s3cret")
+
+    with _replaced_key_file():
+        for server_id, change in ((moved, {"host": "10.6.6.6"}), (new_user, {"username": "mallory"}),
+                                  (removed, {"sudo_password": None})):
+            response = api.patch(f"{w}/servers/{server_id}", json=change | {"password": "typed"})
+            assert response.status_code == 200, response.text
+
+    stored = {name: _stored(db, Server, i) for name, i in
+              (("moved", moved), ("new_user", new_user), ("removed", removed), ("behind", behind))}
+    assert {name: server.sudo_password for name, server in stored.items()} == dict.fromkeys(stored)
+    assert stored["behind"].password is None
 
 
 def test_key_and_jump_host_in_use_cannot_be_deleted(api: TestClient, w: str) -> None:
@@ -167,7 +271,7 @@ def test_test_records_host_key_and_result(api: TestClient, w: str, sshd: Sshd, c
     saved = api.get(f"{w}/servers/{server_id}").json()
     assert saved["host_key_fingerprint"] == server.host_key.get_fingerprint()
     assert saved["last_test"]["ok"] is True and saved["host_key_recorded_at"] and saved["host_key_type"]
-    api.patch(f"{w}/servers/{server_id}", json={"host": "127.0.0.1", "port": closed_port})
+    api.patch(f"{w}/servers/{server_id}", json={"port": closed_port, "password": "pw"})
     api.post(f"{w}/servers/{server_id}/test")
     saved = api.get(f"{w}/servers/{server_id}").json()
     assert (saved["last_test"]["ok"], saved["last_test"]["failure"], saved["last_test"]["failed_hop"]) == (
@@ -237,10 +341,43 @@ def test_accept_changed_host_key_behind_jump_host(api: TestClient, w: str, sshd:
     accept = f"{w}/servers/{gpu_id}/host-key/accept"
 
     # Only the key the server presents right now can be accepted.
-    assert api.post(accept, json={"fingerprint": make_key()[1].get_fingerprint()}).status_code == 409
+    other = {"fingerprint": make_key()[1].get_fingerprint(), "password": "pw"}
+    assert api.post(accept, json=other).status_code == 409
     assert _fingerprint(api, w, gpu_id) == pinned
-    response = api.post(accept, json={"fingerprint": gpu.host_key.get_fingerprint()})
+    response = api.post(accept, json={"fingerprint": gpu.host_key.get_fingerprint(), "password": "pw"})
 
     assert response.status_code == 200
     assert response.json()["host_key_fingerprint"] == gpu.host_key.get_fingerprint()
     assert api.post(f"{w}/servers/{gpu_id}/test").json()["ok"] is True
+
+
+def test_accepting_another_host_key_needs_passwords_again(api: TestClient, w: str, sshd: Sshd, db: Db) -> None:
+    server = sshd(password="pw")
+    server_id = _server(api, w, server, password="old")
+    untested = _behind(api, w, "untested", server_id)
+    for each in (server_id, untested):
+        api.patch(f"{w}/servers/{each}", json={"allow_actions": True})
+    pinned = _pin_other_key(db, server_id)
+    accept, body = f"{w}/servers/{server_id}/host-key/accept", {"fingerprint": server.host_key.get_fingerprint()}
+
+    for missing in ({}, {"password": None}):
+        assert api.post(accept, json=body | missing).status_code == 422
+    assert _fingerprint(api, w, server_id) == pinned
+
+    assert api.post(accept, json=body | {"password": "pw"}).status_code == 200
+    assert _stored(db, Server, server_id).password == "pw"
+    assert _stored(db, Server, untested).password is None
+    assert not any(_stored(db, Server, each).allow_actions for each in (server_id, untested))
+
+
+def test_accepting_another_host_key_clears_unreadable_passwords(api: TestClient, w: str, sshd: Sshd, db: Db) -> None:
+    server = sshd(password="pw")
+    server_id = _server(api, w, server, sudo_password="s3cret")
+    _pin_other_key(db, server_id)
+
+    with _replaced_key_file():
+        body = {"fingerprint": server.host_key.get_fingerprint()}
+        assert api.post(f"{w}/servers/{server_id}/host-key/accept", json=body).status_code == 200
+
+    stored = _stored(db, Server, server_id)
+    assert (stored.password, stored.sudo_password) == (None, None)

@@ -19,7 +19,7 @@ from api.service.servers import MAX_JUMP_HOSTS
 from api.snapshots.recorder import SnapshotRecorder
 from api.watch import local
 from api.watch.frameworks import instance_key
-from api.watch.server import ServerWatch, WatchConfig, raise_lost_cancel
+from api.watch.server import EndedRun, ServerWatch, WatchConfig, raise_lost_cancel
 from api.watch.usage import UsageHistory
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,8 @@ class Watcher:
         self._entries: dict[int, _Entry] = {}
         # Server id -> instance_key -> history. Kept when a server's watch is replaced.
         self._histories: dict[int, dict[str, UsageHistory]] = {}
+        # Server id -> instance_key -> the run vservx ended itself. Kept in the same way.
+        self._ended: dict[int, dict[str, EndedRun]] = {}
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
 
@@ -130,6 +132,7 @@ class Watcher:
         for server_id in [server_id for server_id in self._entries if server_id not in servers]:
             self._cancel(server_id)
             self._histories.pop(server_id, None)
+            self._ended.pop(server_id, None)
             del self._entries[server_id]
 
     async def _sync_server(self, session: AsyncSession, server: Server, servers: dict[int, Server],
@@ -179,7 +182,8 @@ class Watcher:
             # forget; cancelled, it can't store any more, so forget them again.
             self._history.forget_request_lines(server.uid)
         watch = ServerWatch(config, self._settings, self._limiter,
-                            self._histories.setdefault(server.id, {}), self._recorder, self._history)
+                            self._histories.setdefault(server.id, {}), self._recorder, self._history,
+                            self._ended.setdefault(server.id, {}))
         task = asyncio.create_task(watch.run(), name=f"watch-server-{server.id}")
         server_id = server.id
         task.add_done_callback(lambda done: _log_unexpected_end(server_id, done))
@@ -192,6 +196,7 @@ class Watcher:
         self._cancel(server_id)
         # Not watched any more, so nothing it found is current.
         self._histories.pop(server_id, None)
+        self._ended.pop(server_id, None)
         self._entries[server_id] = _Entry(state)
 
     def _cancel(self, server_id: int) -> None:
@@ -200,6 +205,11 @@ class Watcher:
             entry.task.cancel()
 
     # Reading back
+
+    def watch(self, server_id: int) -> ServerWatch | None:
+        """The server's current watch; None while it isn't watched."""
+        entry = self._entries.get(server_id)
+        return entry.watch if entry is not None else None
 
     def summary(self, server_id: int) -> WatchSummaryRead:
         entry = self._entries.get(server_id)

@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import replace
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import PurePosixPath
 from typing import Any
 
 import asyncssh
@@ -160,7 +161,7 @@ class FakeSSHD:
             return
         command = process.command or ""
         # Only these commands are given anything on stdin; waiting for EOF on others would hang.
-        stdin = await process.stdin.read() if command.startswith("sudo -S") or "-H @-" in command else ""
+        stdin = await process.stdin.read() if "sudo -S" in command or "-H @-" in command else ""
         answer = self.commands(command, stdin)
         stdout, stderr, status = await answer if inspect.isawaitable(answer) else answer
         process.stdout.write(stdout)
@@ -228,6 +229,11 @@ _LLAMA_ARGS = ["serve", "meta-llama/Llama-3.1-8B-Instruct", "--port", "8001", "-
 
 # The vllm-llama container's ID in inspect_line.
 CONTAINER_ID = "4ab1e07c9d10" + "0" * 52
+
+
+# What docker compose writes on a container, as INSPECT_FORMAT sends it.
+COMPOSE_LABELS = {"project": "llm", "service": "web", "working_dir": "/srv/llm", "environment_file": "", "oneoff": "False",
+                  "config_files": "/srv/llm/a.yaml,/srv/llm/b.yaml"}
 
 
 def inspect_line(**fields: object) -> str:
@@ -401,6 +407,17 @@ async def _later(seconds: float, answer: tuple[str, str, int]) -> tuple[str, str
     return answer
 
 
+def files_output(sums: dict[str, str], missing: str = "/srv/llm/.env") -> str:
+    """What the script that checks compose files prints: these files, all root's, by SHA-256."""
+    rows = [("user", "1000")]
+    for path in (missing, *sums):
+        folders = [str(folder) for folder in reversed(PurePosixPath(path).parents)]
+        rows += [("path", path), *(("-", "755", "0", "root", "root", "1798570835", folder) for folder in folders)]
+        rows += ([("missing", folders[-1])] if path == missing else
+                 [("-", "644", "0", "root", "root", "1798570835", path), ("file", sums[path], path)])
+    return "".join("\t".join(row) + "\n" for row in rows)
+
+
 class DockerHost:
     """Answers like a GPU server where docker needs sudo with a password: one vLLM container on
     the host network (its port is `vllm`'s, so port forwards reach it), plus nginx. Tests change
@@ -423,6 +440,17 @@ class DockerHost:
         self.logs: list[str] = []
         self.log_reads = 0
         self.logs_delay = 0.0
+        # The arguments of every start, stop, restart and kill; what they fail with, if they do; and how many
+        # seconds each takes to answer.
+        self.acted: list[str] = []
+        self.action_error: str | None = None
+        self.action_delay = 0.0
+        # The compose files by SHA-256; the arguments of every trial container and `up`; and what each of those
+        # fails with, if it does. A failed `up` leaves the old container removed.
+        self.files = {"/srv/llm/a.yaml": "ab" * 32, "/srv/llm/b.yaml": "cd" * 32}
+        self.deployed: list[str] = []
+        self.trial_error: str | None = None
+        self.up_error: str | None = None
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -437,13 +465,45 @@ class DockerHost:
         args = ["serve", MODEL, "--port", str(self._vllm.port), *extra_args]
         self.inspect = self._inspect_line(id=container_id, args=args, cmd=args)
 
+    def compose(self, container_id: str = CONTAINER_ID) -> None:
+        """The container as docker compose starts it."""
+        self.inspect = self._inspect_line(id=container_id, compose=COMPOSE_LABELS)
+
     def exit(self, container_id: str, code: int) -> None:
         """The container stopped with this exit code, without being restarted."""
         self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
 
+    def _act(self, args: str) -> tuple[str, str, int]:
+        self.acted.append(args)
+        if self.action_error is not None:
+            return "", self.action_error, 1
+        if args.split()[0] in ("stop", "kill"):
+            # vLLM that didn't end in time: Docker killed it.
+            self.exit(CONTAINER_ID, 137)
+        return f"{CONTAINER_ID}\n", "", 0
+
+    def _compose(self, args: str) -> tuple[str, str, int]:
+        if " --dry-run " in args:
+            return "", "interactive run is not supported in dry-run mode\n", 1
+        if " run " in args:
+            self.deployed.append(args)
+            return "", self.trial_error or "", 1 if self.trial_error else 0
+        if " up " in args:
+            self.deployed.append(args)
+            if self.up_error is not None:
+                self.ps = self.inspect = ""
+                return self.up_error, "", 1
+            self.compose("c" * 64)
+        if args.endswith(" config | sha256sum"):
+            return f"{'12' * 32}  -\n", "", 0
+        return ("web 18041aaa\n" if " --hash=" in args else ""), "", 0
+
     def __call__(self, command: str, stdin: str) -> tuple[str, str, int] | Awaitable[tuple[str, str, int]]:
         if command == "hostname":
             return "gpu-7\n", "", 0
+        if "stat -c" in command:
+            return files_output(self.files), "", 0
+        command = command.removeprefix("f=$(mktemp) && { ")
         if command.startswith("docker "):
             return "", "permission denied while trying to connect to the Docker daemon socket\n", 1
         if command.startswith("sudo -n "):
@@ -455,7 +515,13 @@ class DockerHost:
             if args.startswith("ps "):
                 if self.ps is None:
                     return "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n", 1
+                if "--filter" in args:
+                    return ("vllm-llama\n" if self.ps else ""), "", 0
                 return self.ps, "", 0
+            if args.startswith("compose "):
+                return self._compose(args)
+            if args.startswith("rm "):
+                return "", "", 0
             if args.startswith("inspect --type image "):
                 self.image_inspects += 1
                 if self.image_failures > 0:
@@ -468,6 +534,9 @@ class DockerHost:
                 self.log_reads += 1
                 printed = "".join(line + "\n" for line in self.logs), "", 0
                 return _later(self.logs_delay, printed) if self.logs_delay else printed
+            if args.split()[0] in ("start", "stop", "restart", "kill"):
+                answer = self._act(args)
+                return _later(self.action_delay, answer) if self.action_delay else answer
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127
@@ -523,6 +592,12 @@ class SystemdHost:
         self.shown: list[str] = []
         # `show` stops after this many blocks, as when systemctl dies partway.
         self.show_cut: int | None = None
+        # Every start, stop, restart, kill and daemon-reload, as given; and whether the unit file is newer than
+        # what systemd loaded.
+        self.acted: list[str] = []
+        self.needs_reload = False
+        # What `show` holds once something is killed.
+        self.killed: str | None = None
 
     def _systemctl(self, command: str) -> tuple[str, str, int]:
         words = shlex.split(command.removeprefix("TZ=UTC LC_ALL=C ").split(" | ", 1)[0])
@@ -548,6 +623,13 @@ class SystemdHost:
     def __call__(self, command: str, stdin: str) -> tuple[str, str, int]:
         if command == "hostname":
             return "gpu-7\n", "", 0
+        if " --no-ask-password " in command:
+            self.acted.append(command)
+            if " kill " in command and self.killed is not None:
+                self.show = self.killed
+            return "", "", 0
+        if " show -p NeedDaemonReload " in command:
+            return f"NeedDaemonReload={'yes' if self.needs_reload else 'no'}\n", "", 0
         if command.startswith(("systemctl ", "TZ=UTC LC_ALL=C systemctl ")):
             return self._systemctl(command)
         if command.startswith("cg="):
