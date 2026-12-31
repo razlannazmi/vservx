@@ -25,6 +25,7 @@
   import * as Select from "$lib/components/ui/select/index.js";
   import { Switch } from "$lib/components/ui/switch/index.js";
   import { duration, easeOut } from "$lib/motion";
+  import { forgottenNote, passwordsStay, sudoPasswordStays } from "$lib/servers";
   import { session } from "$lib/session.svelte";
 
   // With `server`, the dialog edits it; otherwise it adds a new one.
@@ -51,6 +52,7 @@
   const PASSWORD = "password";
   const NEW_KEY = "new-key";
   const DIRECT = "direct";
+  const RETYPE = "This server's address, user or route changed, so type it again.";
   const KIND_WORDS: Record<ServerKind, string> = { ssh: "Over SSH", this_machine: "This machine" };
 
   let kind = $state<ServerKind>("ssh");
@@ -87,9 +89,16 @@
   // Anyone but an app admin who edits this machine can only rename it.
   const renameOnly = $derived(!isAdmin && server?.kind === "this_machine");
   const usesKey = $derived(signsIn !== PASSWORD);
+  const jumpId = $derived(jump === DIRECT ? null : Number(jump));
+  // The settings may now lead to another machine, so nothing stored for this one carries over.
+  const next = $derived({ kind, host: host.trim(), port: port ?? 22, username: username.trim(), jump: jumpId });
+  const moved = $derived(server !== null && !passwordsStay(server, next));
+  const forgotten = $derived(server && moved ? forgottenNote(server, servers) : null);
   // Stored secrets never reach the browser: an empty field keeps the saved password.
-  const keepsPassword = $derived(!usesKey && server?.auth_type === "password" && server.has_password);
-  const keepsSudoPassword = $derived(server?.has_sudo_password ?? false);
+  const hasPassword = $derived(!usesKey && server?.auth_type === "password" && server.has_password);
+  const keepsPassword = $derived(hasPassword && !moved);
+  const hasSudoPassword = $derived(server?.has_sudo_password ?? false);
+  const keepsSudoPassword = $derived(hasSudoPassword && server !== null && sudoPasswordStays(server, next));
   const signsInLabel = $derived(
     usesKey ? `Saved key “${keys.find((each) => String(each.id) === signsIn)?.name ?? "…"}”` : "Password",
   );
@@ -167,7 +176,7 @@
       auth_type: usesKey ? "key" : "password",
       ssh_key_id: usesKey ? Number(signsIn) : null,
       password: usesKey ? null : password,
-      jump_server_id: jump === DIRECT ? null : Number(jump),
+      jump_server_id: jumpId,
       jump_only: jumpOnly,
       keep_request_logs: keepRequests,
     };
@@ -328,6 +337,8 @@
             />
             {#if keepsPassword}
               <p class="text-xs text-muted-foreground">Leave it empty to keep the saved password.</p>
+            {:else if hasPassword}
+              <p class="text-xs text-muted-foreground">{RETYPE}</p>
             {/if}
           </div>
         {/if}
@@ -365,17 +376,20 @@
             type="password"
             autocomplete="new-password"
             placeholder={keepsSudoPassword && !removeSudoPassword ? "Unchanged" : undefined}
+            required={hasSudoPassword && !keepsSudoPassword && !removeSudoPassword}
             disabled={removeSudoPassword}
             bind:value={sudoPassword}
           />
           {#if keepsSudoPassword}
             <p class="text-xs text-muted-foreground">Leave it empty to keep the saved sudo password.</p>
+          {:else if hasSudoPassword}
+            <p class="text-xs text-muted-foreground">{RETYPE}</p>
           {:else if !usesKey && !local}
             <p class="text-xs text-muted-foreground">Leave empty to use the sign-in password.</p>
           {/if}
         </div>
 
-        {#if keepsSudoPassword}
+        {#if hasSudoPassword}
           <div class="flex items-center justify-between gap-4">
             <Label for="server-remove-sudo">Remove the saved sudo password</Label>
             <Switch id="server-remove-sudo" bind:checked={removeSudoPassword} />
@@ -415,6 +429,10 @@
         </Label>
         <Switch id="server-keep-requests" bind:checked={() => keepRequests, switchRequests} />
       </div>
+
+      {#if forgotten}
+        <p role="status" class="rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-sm">{forgotten}</p>
+      {/if}
 
       {#if result}
         <ConnectionResult {result} />

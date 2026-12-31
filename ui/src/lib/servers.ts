@@ -1,7 +1,7 @@
 /** What a server's latest connection test means at a glance, and how vservx reaches it. */
 
 import type { components } from "$lib/api/schema";
-import type { InstanceSource, ServerRead } from "$lib/api/client";
+import type { InstanceSource, ServerKind, ServerRead } from "$lib/api/client";
 import { relativeTime } from "$lib/format";
 
 export type Tone = "ok" | "bad" | "warn" | "none";
@@ -77,4 +77,44 @@ export function routeOf(server: ServerRead, all: ServerRead[]): string[] {
     jump = next.jump_server_id;
   }
   return ["vservx", ...hops];
+}
+
+type Address = { kind: ServerKind; host: string; port: number; jump: number | null };
+
+/** Whether an edit keeps the server's stored passwords. The API wants them typed again when another machine may answer. */
+export function passwordsStay(server: ServerRead, next: Address): boolean {
+  if (next.kind !== server.kind) return false;
+  if (server.kind === "this_machine") return true;
+  if (next.host !== server.host || next.port !== server.port) return false;
+  return server.host_key_fingerprint !== null || next.jump === server.jump_server_id;
+}
+
+/** The sudo password is typed again for another user as well: that user decides what `sudo` runs. */
+export function sudoPasswordStays(server: ServerRead, next: Address & { username: string }): boolean {
+  return passwordsStay(server, next) && (server.kind === "this_machine" || next.username === server.username);
+}
+
+/**
+ * What else is forgotten when `server` may be another machine: the passwords of the servers reached through it.
+ * One with a recorded host key keeps its own, and so do the servers behind that one.
+ */
+export function forgottenNote(server: ServerRead, all: ServerRead[]): string | null {
+  const reached = new Set([server.id]);
+  let found = true;
+  while (found) {
+    found = false;
+    for (const each of all) {
+      if (reached.has(each.id) || each.jump_server_id === null || each.host_key_fingerprint !== null) continue;
+      if (!reached.has(each.jump_server_id)) continue;
+      reached.add(each.id);
+      found = true;
+    }
+  }
+  const names = all
+    .filter((each) => each.id !== server.id && reached.has(each.id) && (each.has_password || each.has_sudo_password))
+    .map((each) => each.name);
+  if (names.length === 0) return null;
+  const [its, passwords, them] = names.length === 1 ? ["its", "password is", "it"] : ["their", "passwords are", "them"];
+  const list = new Intl.ListFormat("en-GB").format(names);
+  return `${list} never passed a connection test, so ${its} saved ${passwords} deleted too. Type ${them} again there.`;
 }

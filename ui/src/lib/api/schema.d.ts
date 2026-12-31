@@ -1306,6 +1306,10 @@ export interface components {
         HostKeyAccept: {
             /** Fingerprint */
             fingerprint: string;
+            /** Password */
+            password?: string | null;
+            /** Sudo Password */
+            sudo_password?: string | null;
         };
         /** ImportedHostRead */
         ImportedHostRead: {

@@ -63,6 +63,10 @@ class EncryptedString(TypeDecorator[str]):
     impl = String
     cache_ok = True
 
+    def compare_values(self, x: str | None, y: str | None) -> bool:
+        """None may stand for a value that can't be decrypted, so setting None is always saved as a change."""
+        return x is not None and x == y
+
     def process_bind_param(self, value: str | None, dialect: Dialect) -> str | None:
         if value is None:
             return None

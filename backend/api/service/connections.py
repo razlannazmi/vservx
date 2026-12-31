@@ -2,9 +2,11 @@
 
 import asyncio
 import time
+from collections.abc import Mapping
 from contextlib import AsyncExitStack
 
 import asyncssh
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.config import get_settings
@@ -12,7 +14,7 @@ from api.db.base import utcnow
 from api.enums import AuthType, ConnectionFailure
 from api.models import SavedKey, Server
 from api.schemas.connection import ConnectionTestResult, HopResult
-from api.service.servers import MAX_JUMP_HOSTS
+from api.service.servers import MAX_JUMP_HOSTS, forget_untested_passwords
 from api.ssh.connect import Hop, connect_chain, fetch_host_key, run_connection_test
 from api.ssh.keys import InvalidKey, fingerprint_of, load_private_key
 from api.watch import local
@@ -47,9 +49,27 @@ async def _hop(session: AsyncSession, server: Server) -> Hop:
                password=password, client_key=await _client_key(session, server), host_key=server.host_key)
 
 
+async def _read_chain(session: AsyncSession, server: Server) -> dict[int, Server]:
+    """The server and every jump host in front of it, by id, as the database has them now.
+
+    One statement, so all rows are from the same moment: a password saved for the old route is never
+    paired with a jump host's new address.
+    """
+    first = server.id if server.id is not None else server.jump_server_id
+    links = select(Server.id, Server.jump_server_id).where(Server.id == first).cte("links", recursive=True)
+    # union drops repeats, so links that loop still end.
+    links = links.union(select(Server.id, Server.jump_server_id).join(links, Server.id == links.c.jump_server_id))
+    rows = await session.scalars(select(Server).where(Server.id.in_(select(links.c.id)))
+                                 .execution_options(populate_existing=True))
+    return {row.id: row for row in rows}
+
+
 async def build_hops(session: AsyncSession, server: Server) -> list[tuple[Server, Hop]]:
     """The server's chain, outermost jump host first and the server last. Works for an
     unsaved server (id None)."""
+    stored = await _read_chain(session, server)
+    if server.id is not None and server.id not in stored:
+        raise ValueError("This server was deleted")
     chain = [server]
     jump_id = server.jump_server_id
     while jump_id is not None:
@@ -58,13 +78,13 @@ async def build_hops(session: AsyncSession, server: Server) -> list[tuple[Server
             raise ValueError("The jump host chain loops back on itself")
         if len(chain) > MAX_JUMP_HOSTS:
             raise ValueError(f"More than {MAX_JUMP_HOSTS} jump hosts in front of {server.name}")
-        jump = await session.get(Server, jump_id)
+        jump = stored.get(jump_id)
         if jump is None or jump.workspace_id != server.workspace_id:
             raise ValueError(f"Jump server {jump_id} does not exist")
         chain.append(jump)
         jump_id = jump.jump_server_id
     chain.reverse()
-    return [(stored, await _hop(session, stored)) for stored in chain]
+    return [(each, await _hop(session, each)) for each in chain]
 
 
 def _remember_test(server: Server, result: ConnectionTestResult) -> None:
@@ -143,8 +163,10 @@ async def _test_this_machine(server: Server, started: float, timeout: float) -> 
     return _this_machine_result(server, started, local.machine_hostname(), True, None, "; ".join(parts))
 
 
-async def accept_host_key(session: AsyncSession, server: Server, fingerprint: str, timeout: float) -> None:
-    """Record the key the server presents now, if it's the one the admin approved.
+async def accept_host_key(session: AsyncSession, server: Server, fingerprint: str, timeout: float,
+                          retyped: Mapping[str, str]) -> None:
+    """Record the key the server presents now, if it's the one the admin approved, together with the
+    passwords typed again for it (by column name).
 
     Jump hosts in front are connected with their usual checks; the server itself is only
     asked for its key, never logged in to.
@@ -166,6 +188,12 @@ async def accept_host_key(session: AsyncSession, server: Server, fingerprint: st
             raise ChainUnreachable(f"Can't reach {where}: {exc}") from None
     if fingerprint_of(presented) != fingerprint:
         raise HostKeyMismatch
+    if fingerprint != server.host_key_fingerprint:
+        await forget_untested_passwords(session, server)
+        # Only what was typed for this key stays, also when the old passwords can't be decrypted.
+        server.password = server.sudo_password = None
+    for name, password in retyped.items():
+        setattr(server, name, password)
     server.host_key = presented
     server.host_key_recorded_at = utcnow()
     await session.commit()

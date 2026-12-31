@@ -134,8 +134,7 @@ async def _connect_hop(
 ) -> tuple[HopOutcome, asyncssh.SSHClientConnection | None]:
     if hop.password is None and hop.client_key is None:
         return _failed(hop, ConnectionFailure.CREDENTIALS_UNREADABLE,
-                       "The stored password or key can't be decrypted (the encryption key changed); "
-                       "re-enter it"), None
+                       "No usable password or key is stored for this server; enter it again"), None
     where = f"{hop.host}:{hop.port}"
     key_changed = f"{where} presented a different host key than the one recorded; an admin must accept the new key"
     try:

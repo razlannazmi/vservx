@@ -15,7 +15,7 @@ On bare GPU servers, checking which models are running, on which ports, and how 
 - **Saved keys:** upload or paste a private key once, give it a name, and pick it for any number of servers. Replacing it updates every server that uses it.
 - **Jump hosts:** any saved server can be the jump host for another, and chains can be any length (laptop → bastion-1 → bastion-2 → gpu-7). Each hop uses its own credentials.
 - **Connection test:** test a saved server, or its settings before saving. The result shows each hop in order and, if one fails, which one and why.
-- **Host keys remembered:** vservx records each server's host key on the first successful login and refuses to connect if it changes, until an operator of its workspace accepts the new key.
+- **Host keys remembered:** vservx records each server's host key on the first successful login and refuses to connect if it changes, until an operator of its workspace accepts the new key. A new address, or a new host key, also needs the stored passwords typed again, so a password is never sent to a machine it wasn't saved for. A new sign-in user needs the sudo password again. Servers behind a jump host that changed this way lose their saved passwords if they never passed a connection test. With an SSH key there's no password to send at all.
 - Import from `~/.ssh/config`: upload your SSH config to get pre-filled servers to review; nothing is saved until you confirm. (API only; the web app doesn't offer it yet.)
 - Nothing is installed on the remote server, and nothing on the machine running vservx (its `~/.ssh`, agent or config) is used
 

@@ -4,8 +4,10 @@
   import ConnectionResult from "$lib/components/ConnectionResult.svelte";
   import HostKey from "$lib/components/HostKey.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
   import { localDateTime, relativeTime } from "$lib/format";
-  import { routeOf } from "$lib/servers";
+  import { forgottenNote, routeOf } from "$lib/servers";
 
   // How vservx reaches the server: what it signs in with, the route, the host key, and the latest test.
   let {
@@ -28,6 +30,9 @@
   let run = $state<ConnectionTestResult | null>(null);
   let testing = $state(false);
   let accepting = $state(false);
+  // A new key may mean another machine, so accepting it takes the passwords stored for that server again.
+  let password = $state("");
+  let sudoPassword = $state("");
 
   const key = $derived(keys.find((each) => each.id === server.ssh_key_id) ?? null);
   const signsInWith = $derived(
@@ -39,10 +44,14 @@
     const last = run && !run.ok ? run.hops.at(-1) : undefined;
     return last?.reason === "host_key_changed" ? last : null;
   });
+  // The hop's own saved server: the page's one, or a jump host in front of it.
+  const changedServer = $derived(servers.find((each) => each.id === changedHop?.server_id) ?? null);
+  const forgotten = $derived(changedServer && forgottenNote(changedServer, servers));
   const keyChanged = $derived(run ? changedHop !== null : server.last_test?.failure === "host_key_changed");
   const changedName = $derived(changedHop?.name ?? server.last_test?.failed_hop ?? server.name);
 
   async function test() {
+    password = sudoPassword = "";
     testing = true;
     const { data, error } = await api.POST("/api/workspaces/{workspace_id}/servers/{server_id}/test", {
       params: { path: { workspace_id: workspaceId, server_id: server.id } },
@@ -57,13 +66,18 @@
     await onChanged();
   }
 
-  async function acceptKey() {
+  async function acceptKey(event: SubmitEvent) {
+    event.preventDefault();
     if (!changedHop?.fingerprint || changedHop.server_id === null) return;
     accepting = true;
     // The key may be a jump host's in front of this server: it's accepted on that one.
     const { error } = await api.POST("/api/workspaces/{workspace_id}/servers/{server_id}/host-key/accept", {
       params: { path: { workspace_id: workspaceId, server_id: changedHop.server_id } },
-      body: { fingerprint: changedHop.fingerprint },
+      body: {
+        fingerprint: changedHop.fingerprint,
+        password: password || null,
+        sudo_password: sudoPassword || null,
+      },
     });
     accepting = false;
     if (error) {
@@ -108,7 +122,27 @@
       {#if changedHop?.fingerprint}
         <p>It now presents <span class="font-mono break-all">{changedHop.fingerprint}</span></p>
         {#if operator}
-          <Button size="sm" onclick={acceptKey} disabled={accepting || testing}>{accepting ? "Accepting…" : "Accept new key"}</Button>
+          <form class="space-y-3" onsubmit={acceptKey}>
+            {#if changedServer?.has_password || changedServer?.has_sudo_password}
+              <p>A saved password only goes to the machine it was saved for, so type it again for {changedName}.</p>
+            {/if}
+            {#if changedServer?.has_password}
+              <div class="max-w-xs space-y-2">
+                <Label for="accept-password">Password</Label>
+                <Input id="accept-password" type="password" autocomplete="new-password" required bind:value={password} />
+              </div>
+            {/if}
+            {#if changedServer?.has_sudo_password}
+              <div class="max-w-xs space-y-2">
+                <Label for="accept-sudo-password">Sudo password</Label>
+                <Input id="accept-sudo-password" type="password" autocomplete="new-password" required bind:value={sudoPassword} />
+              </div>
+            {/if}
+            {#if forgotten}
+              <p>{forgotten}</p>
+            {/if}
+            <Button type="submit" size="sm" disabled={accepting || testing}>{accepting ? "Accepting…" : "Accept new key"}</Button>
+          </form>
         {/if}
       {:else}
         <p class="text-muted-foreground">Test the connection to see the key it presents now.</p>

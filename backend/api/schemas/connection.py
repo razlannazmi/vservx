@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, SecretStr, StringConstraints
 
 from api.enums import ConnectionFailure
 
@@ -33,3 +33,6 @@ class ConnectionTestResult(BaseModel):
 class HostKeyAccept(BaseModel):
     # The fingerprint the admin saw in the failed test; stored only if the server still presents it.
     fingerprint: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+    # Needed for each password the server has stored, when the key isn't the recorded one.
+    password: SecretStr | None = None
+    sudo_password: SecretStr | None = None

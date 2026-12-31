@@ -26,8 +26,10 @@ from api.service.servers import (
     can_see_this_machine,
     check_links,
     count_servers_behind,
+    forget_untested_passwords,
     has_this_machine,
     owner_is_admin,
+    require_retyped,
     server_from_create,
 )
 from api.ssh.config_import import parse_ssh_config
@@ -147,8 +149,14 @@ async def accept_server_host_key(
     if server.kind is ServerKind.THIS_MACHINE:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail="This machine has no host key to accept")
+    typed = {"password": data.password, "sudo_password": data.sudo_password}
+    # Only a password that's stored can be typed again; edit the server to add or remove one.
+    retyped = {name: value.get_secret_value() for name, value in typed.items()
+               if value is not None and getattr(server, name) is not None}
     try:
-        await accept_host_key(session, server, data.fingerprint, get_settings().ssh_connect_timeout)
+        if data.fingerprint != server.host_key_fingerprint:
+            require_retyped(server, retyped, "The host key changed")
+        await accept_host_key(session, server, data.fingerprint, get_settings().ssh_connect_timeout, retyped)
     except HostKeyMismatch:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                             detail="The server is presenting a different key than the one you approved") from None
@@ -182,10 +190,12 @@ async def update_server(
     kept_requests = server.keep_request_logs
     before = {name: getattr(server, name) for name in _EDITED_FIELDS}
     try:
-        apply_server_update(server, data)
+        maybe_another_machine = apply_server_update(server, data)
         await check_links(session, server)
     except ValueError as exc:
         raise _unprocessable(exc) from None
+    if maybe_another_machine:
+        await forget_untested_passwords(session, server)
     await session.commit()
     if fields := changed_fields(before, server):
         record_audit(request, "server.edit", user=user, workspace=access.workspace, server=server,

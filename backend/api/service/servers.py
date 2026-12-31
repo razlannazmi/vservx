@@ -1,3 +1,4 @@
+from collections.abc import Collection
 from typing import Any
 
 from pydantic import SecretStr
@@ -49,9 +50,22 @@ async def can_see_this_machine(session: AsyncSession, server: Server, user: User
     return await owner_is_admin(session, server.workspace_id)
 
 
-def apply_server_update(server: Server, update: ServerUpdate) -> None:
-    """Apply a partial update. Raises ValueError, leaving the server unchanged, if the
-    merged settings don't fit the server's kind."""
+def require_retyped(server: Server, given: Collection[str], what: str) -> None:
+    """Raise ValueError if a stored password would go to a machine or user it wasn't saved for. `given` names
+    the passwords the request sets or removes; `what` says what changed."""
+    missing = [label for name, label in (("password", "sign-in"), ("sudo_password", "sudo"))
+               if getattr(server, name) is not None and name not in given]
+    if missing:
+        raise ValueError(f"{what}, so type the {' and '.join(missing)} password{'s' if len(missing) > 1 else ''} again. "
+                         "A stored password is only used for the machine and user it was saved for.")
+
+
+def apply_server_update(server: Server, update: ServerUpdate) -> bool:
+    """Apply a partial update. True when the server may be another machine from now on.
+
+    Raises ValueError, leaving the server unchanged, if the merged settings don't fit the server's
+    kind, or a stored password would go to another machine or user.
+    """
     fields = _reveal(update.model_dump(exclude_unset=True))
     kind = fields.get("kind", server.kind)
     # Switching kind starts the connection settings from scratch.
@@ -61,19 +75,48 @@ def apply_server_update(server: Server, update: ServerUpdate) -> None:
         base = {name: getattr(server, name) for name in _KIND_FIELDS}
     merged = {name: fields.get(name, base[name]) for name in _KIND_FIELDS}
     check_kind_fields(kind, **merged)
+    address = (server.kind, server.host, server.port)
+    new_address = (kind, merged["host"], fields.get("port", server.port)) != address
+    # A recorded host key proves which machine answers, whatever the route to it.
+    new_route = server.host_key is None and merged["jump_server_id"] != server.jump_server_id
+    forgotten: tuple[str, ...] = ()
+    if new_address or new_route:
+        # A new kind drops the stored sign-in password by itself.
+        dropped = {"password"} if kind is not server.kind else set()
+        require_retyped(server, fields.keys() | dropped, "The address changed" if new_address else "The route changed")
+        forgotten = ("password", "sudo_password")
+    elif merged["username"] != server.username:
+        # The sudo password is typed into the new user's session, where that user decides what `sudo` runs.
+        require_retyped(server, fields.keys() | {"password"}, "The user changed")
+        forgotten = ("sudo_password",)
+    # A password that can't be decrypted isn't asked for, but works again if its key file comes back.
+    for name in forgotten:
+        setattr(server, name, None)
     if kind is not server.kind:
         for name, value in base.items():
             setattr(server, name, value)
-        # This machine has no host key to trust.
-        server.host_key = None
-        server.host_key_recorded_at = None
-    address = (server.host, server.port)
     for name, value in fields.items():
         setattr(server, name, value)
-    # A new address is a new identity to learn.
-    if (server.host, server.port) != address:
+    # A new address is a new identity to learn, and this machine has no host key to trust.
+    if new_address:
         server.host_key = None
         server.host_key_recorded_at = None
+    return new_address or new_route
+
+
+async def forget_untested_passwords(session: AsyncSession, server: Server) -> None:
+    """Clear the stored passwords of servers reached through this one, now that it may be another machine.
+
+    - A server with a recorded host key keeps its passwords: only that machine can get them.
+    - Servers behind such a server keep theirs too, because the way to them is still proven.
+    """
+    frontier = [server.id]
+    while frontier:
+        untested = list(await session.scalars(
+            select(Server).where(Server.jump_server_id.in_(frontier), Server.host_key.is_(None))))
+        for behind in untested:
+            behind.password = behind.sudo_password = None
+        frontier = [behind.id for behind in untested]
 
 
 async def _jump_hosts_in_front(session: AsyncSession, server: Server) -> int:
