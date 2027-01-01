@@ -13,6 +13,7 @@ from api.config import Settings
 from api.enums import AuthType, DockerStatus, InstanceSource, ServerKind, UserRole, WatchState, WorkspaceRole
 from api.history.types import HistoryStore, LogLine
 from api.models import SavedKey, Server, User, WorkspaceMember
+from api.schemas.instance_test import InstanceTestRead
 from api.schemas.watch import ServerWatchRead, WatchSummaryRead
 from api.service.connections import build_hops
 from api.service.servers import MAX_JUMP_HOSTS
@@ -242,6 +243,12 @@ class Watcher:
         if entry is None or entry.watch is None:
             return []
         return await entry.watch.tail(instance_key(source, name), lines)
+
+    async def test_instance(self, server_id: int, source: InstanceSource, name: str) -> InstanceTestRead | None:
+        """What came of asking the instance's model one tiny question. None for an instance the server doesn't
+        have; raises NotTestable when it can't be tested now."""
+        watch = self.watch(server_id)
+        return await watch.test(instance_key(source, name)) if watch is not None else None
 
     async def refresh(self, server_id: int) -> ServerWatchRead:
         entry = self._entries.get(server_id)

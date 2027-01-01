@@ -26,6 +26,7 @@ Servers and saved keys belong to a workspace, and only its members see them. Any
 |---|:-:|:-:|:-:|
 | See servers, saved keys (never the key itself), members and test results | ✓ | ✓ | ✓ |
 | Test a saved server's connection | ✓ | ✓ | ✓ |
+| [Test an instance](monitoring.md#testing-an-instance) | ✓ | ✓ | ✓ |
 | Add, edit and delete servers and saved keys; accept a changed host key | | ✓ | ✓ |
 | Start, stop, restart, force kill and redeploy instances, where the owner allows it | | ✓ | ✓ |
 | Allow actions on a server | | | ✓ |

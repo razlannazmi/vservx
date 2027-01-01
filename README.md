@@ -10,6 +10,7 @@ Without it, finding out which models are running, on which ports, and how busy t
 
 - **Discovery:** finds vLLM in Docker containers and systemd services, over SSH (through any number of jump hosts) or on the machine vservx runs on.
 - **Live metrics:** requests, KV cache, tokens per second, time to first token and GPU use, read every 5 seconds.
+- **Test:** send a model one tiny request, and see whether it answers and how fast.
 - **Logs:** each instance's output, with secrets masked.
 - **Actions:** start, stop, restart, force kill and redeploy. They're off until a workspace's owner allows them on a server.
 - **Snapshots:** how each instance was launched, what changed since, and the command to bring it back.
@@ -47,7 +48,7 @@ To open it from other machines, or to run it without Docker, follow the [install
 |---|---|
 | [Connecting servers](docs/servers.md) | What a server needs, SSH keys, jump hosts, host keys, Docker through sudo, watching this machine |
 | [Finding instances](docs/discovery.md) | How containers and systemd services are recognised, and what each state means |
-| [Metrics and logs](docs/monitoring.md) | What's read, the charts, the Logs tab and masking |
+| [Metrics and logs](docs/monitoring.md) | What's read, the charts, testing an instance, the Logs tab and masking |
 | [Actions](docs/actions.md) | Start, stop, restart, force kill and redeploy, and what each one checks |
 | [Snapshots](docs/snapshots.md) | Launch settings, the change list, and bringing an instance back |
 | [Accounts and workspaces](docs/accounts.md) | Sign-up, roles, sessions and the audit |

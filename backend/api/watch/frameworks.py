@@ -10,7 +10,7 @@ from datetime import datetime
 from functools import cache
 from typing import Any, Protocol
 
-from api.enums import InstanceSource
+from api.enums import InstanceSource, InstanceTestKind
 
 
 @dataclass(frozen=True)
@@ -114,6 +114,31 @@ class HttpResponse:
     body: str
 
 
+@dataclass(frozen=True)
+class Question:
+    """A request that tests an instance: the smallest one of its kind."""
+
+    kind: InstanceTestKind
+    path: str
+    body: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What an instance's answer to a Question says so far, whole or not."""
+
+    # What the model wrote, or its thinking when that's all there is.
+    text: str = ""
+    thinking: bool = False
+    finished: bool = False
+    # The model doesn't take this kind of request.
+    refused: bool = False
+    # The framework's own message, for a refusal too.
+    error: str | None = None
+    # The error's status code, when it came inside an answer that had begun with 200.
+    code: int | None = None
+
+
 def instance_key(source: InstanceSource, name: str) -> str:
     """An instance's identity on its server, for in-memory dicts. Docker names can't hold ":", so no key collides."""
     return name if source is InstanceSource.DOCKER else f"{source}:{name}"
@@ -141,6 +166,14 @@ class Framework(Protocol):
     async def read_info(self, get: Get, spec: InstanceSpec) -> InstanceInfo: ...
 
     def read_metrics(self, text: str) -> MetricSample: ...
+
+    def questions(self, model: str | None, max_tokens: int) -> tuple[Question, ...]:
+        """What to ask to see whether the model works, in order: the next one when it refuses the one before."""
+        ...
+
+    def read_answer(self, kind: InstanceTestKind, status: int, body: str) -> Answer:
+        """What an answer says. The body may end anywhere."""
+        ...
 
 
 @cache

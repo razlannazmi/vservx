@@ -35,6 +35,8 @@ In Docker, set them under `environment` of the `vservx` service in `compose.yaml
 | `VSERVX_HISTORY_POINTS` | `720` | Points a chart read returns when it doesn't ask for a number |
 | `VSERVX_HISTORY_MAX_POINTS` | `2000` | Most points a chart read may ask for |
 | `VSERVX_WATCH_CONCURRENCY` | `8` | Most servers doing SSH work at the same moment |
+| `VSERVX_INSTANCE_TEST_TIMEOUT_SECONDS` | `30` | Seconds a model has to answer a [test](monitoring.md#testing-an-instance). Keep it below your reverse proxy's own limit, often 60. |
+| `VSERVX_INSTANCE_TEST_MAX_TOKENS` | `16` | Most tokens a model may write in a test |
 
 ## Actions
 

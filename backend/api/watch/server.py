@@ -39,6 +39,7 @@ from api.history.types import (
     StateChange,
     UsageReading,
 )
+from api.schemas.instance_test import InstanceTestRead
 from api.schemas.watch import (
     GpuRead,
     RemovedInstanceRead,
@@ -53,6 +54,7 @@ from api.snapshots.recorder import REMOVED_ROW_DAYS, Seen, SnapshotRecorder
 from api.ssh.connect import Hop, connect_chain
 from api.watch import local
 from api.watch.actions import ActionHost, ActionTarget, Outcome, SudoState, actions_for
+from api.watch.answering import ask
 from api.watch.compose import RUNS_AS_SERVICE, is_passing, read_source
 from api.watch.docker import (
     PS_ARGS,
@@ -235,6 +237,10 @@ def usage_read(point: UsagePoint) -> UsagePointRead:
                           tokens_out_per_s=point.tokens_out_per_s, ttft_seconds=point.ttft_seconds)
 
 
+class NotTestable(Exception):
+    """The instance can't be tested now; str(exc) is the reason, for people."""
+
+
 @dataclass
 class EndedRun:
     """A run of an instance that vservx ended itself, or tried to: it reads Stopped, whatever vLLM's exit code.
@@ -308,6 +314,8 @@ class ServerWatch:
         self._shell: ServerShell | None = None
         # instance_key -> (lines asked for, when read by the loop's clock, the lines), for live tails.
         self._tails: dict[str, tuple[int, float, list[LogLine]]] = {}
+        # (instance_key, container ID, started at) -> the running test of that run.
+        self._tests: dict[tuple[str, str, datetime | None], asyncio.Task[InstanceTestRead]] = {}
         self._round_limit = 2 * settings.ssh_connect_timeout
         # In a container, what this machine can't see of its host, by part (see local.container_hints).
         this_machine = config.kind is ServerKind.THIS_MACHINE
@@ -1223,6 +1231,42 @@ class ServerWatch:
         tailed = list(_numbered(clean(raw[-lines:], policy).lines, None))
         self._tails[key] = (lines, loop.time(), tailed)
         return tailed
+
+    # Testing an instance
+
+    async def test(self, key: str) -> InstanceTestRead | None:
+        """Ask the instance's model one tiny question, and say what came of it. None for an instance not found.
+
+        - Raises NotTestable while not connected, and for an instance that isn't ready.
+        - One test at a time runs per run of an instance: whoever asks meanwhile gets that test's result.
+        """
+        shell, instance = self._shell, self._instances.get(key)
+        if shell is None:
+            raise NotTestable("vservx is not connected to this server.")
+        if instance is None:
+            return None
+        if instance.state is not InstanceState.READY:
+            state = instance.state.replace("_", " ")
+            raise NotTestable(f"Only a ready instance can be tested. This instance is {state}.")
+        run = (key, instance.container.id, instance.container.started_at)
+        running = self._tests.get(run)
+        if running is None:
+            running = self._tests[run] = asyncio.create_task(self._ask(shell, key, instance))
+            running.add_done_callback(lambda _: self._tests.pop(run, None))
+        # Shielded: one person leaving doesn't end it for the others.
+        return await asyncio.shield(running)
+
+    async def _ask(self, shell: ServerShell, key: str, instance: _Instance) -> InstanceTestRead:
+        began, spec, info = utcnow(), instance.spec, instance.info
+
+        def usage() -> list[UsagePoint]:
+            history = self._histories.get(key)
+            return [point for point in history.points if point.at > began] if history else []
+
+        host, port = target(instance.container, spec.port, spec.host)
+        return await ask(shell, host, port, instance.framework, (info.model if info else None) or spec.model,
+                         spec.api_key, usage, self._settings.instance_test_timeout_seconds,
+                         self._settings.instance_test_max_tokens)
 
     # Reading back
 

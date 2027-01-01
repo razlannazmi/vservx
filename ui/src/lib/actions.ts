@@ -11,7 +11,7 @@ import type {
 } from "$lib/api/client";
 import { clockTime, secondsAgo } from "$lib/format";
 import type { Tone } from "$lib/servers";
-import { dayMonth, formatNumber } from "$lib/watch";
+import { dayMonth, requestCounts } from "$lib/watch";
 
 export const ACTION_LABELS: Record<InstanceAction, string> = {
   start: "Start",
@@ -65,15 +65,8 @@ export function actionLine(
 
 /** "12 requests running and 3 waiting will be cut off.", from the latest reading; null when there are none. */
 function cutOff(instance: WatchedInstanceRead): string | null {
-  const running = instance.usage?.running ?? 0;
-  const waiting = instance.usage?.waiting ?? 0;
-  const requests = (count: number) => `${formatNumber(count)} ${count === 1 ? "request" : "requests"}`;
-  if (running > 0 && waiting > 0) {
-    return `${requests(running)} running and ${formatNumber(waiting)} waiting will be cut off.`;
-  }
-  if (running > 0) return `${requests(running)} running will be cut off.`;
-  if (waiting > 0) return `${requests(waiting)} waiting will be cut off.`;
-  return null;
+  const counts = requestCounts(instance.usage);
+  return counts && `${counts} will be cut off.`;
 }
 
 const CONSEQUENCE: Partial<Record<InstanceAction, string>> = {

@@ -170,3 +170,28 @@ class ActionsOff(StrEnum):
     # The server's Allow actions switch is off.
     NOT_ALLOWED = "not_allowed"
     NOT_CONNECTED = "not_connected"
+
+
+class InstanceTestKind(StrEnum):
+    """The kind of request a test sent."""
+
+    CHAT = "chat"
+    COMPLETION = "completion"
+    EMBEDDING = "embedding"
+
+
+class InstanceTestResult(StrEnum):
+    """What a test says about an instance."""
+
+    # It answered.
+    WORKING = "working"
+    # Text began, and didn't finish in time.
+    SLOW = "slow"
+    # Nothing came: it was serving others, it produced nothing for anyone, or no readings say which.
+    BUSY = "busy"
+    STUCK = "stuck"
+    NO_ANSWER = "no_answer"
+    # An error, a closed port, or an answer that broke off.
+    NOT_WORKING = "not_working"
+    # Says nothing about the model.
+    NOT_TESTED = "not_tested"
