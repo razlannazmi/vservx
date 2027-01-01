@@ -11,7 +11,7 @@ from api.db import migrate
 from api.enums import DatabaseState
 from api.history.types import StoreSchema
 
-BACKUP_NOTE = ("vservx doesn't back up the history store. Back it up with pg_dump before upgrading, "
+BACKUP_NOTE = ("vservx does not back up the history store. Back it up with pg_dump before upgrading, "
                'for example: pg_dump -Fc -f vservx-history.dump "$VSERVX_HISTORY_URL"')
 
 

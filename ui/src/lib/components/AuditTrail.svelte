@@ -61,7 +61,7 @@
     missing = response.status === 409;
     if (missing) return;
     if (error || !data) {
-      failure = errorMessage(error, "Couldn't read the audit trail");
+      failure = errorMessage(error, "Unable to read the audit trail");
       return;
     }
     failure = null;
@@ -98,7 +98,7 @@
         </Select.Content>
       </Select.Root>
       <Select.Root type="single" bind:value={() => since, (value) => (since = value as Since)}>
-        <Select.Trigger class="w-44" aria-label="How far back">
+        <Select.Trigger class="w-44" aria-label="Time range">
           {SINCE_OPTIONS.find((option) => option.value === since)?.label}
         </Select.Trigger>
         <Select.Content>
@@ -120,7 +120,7 @@
 
     {#if entries.length === 0}
       <p class="rounded-xl border px-5 py-8 text-center text-sm text-muted-foreground">
-        {loading ? "Loading…" : "Nothing recorded for these filters"}
+        {loading ? "Loading…" : "No entries match these filters"}
       </p>
     {:else}
       <div class="overflow-x-auto rounded-xl border">

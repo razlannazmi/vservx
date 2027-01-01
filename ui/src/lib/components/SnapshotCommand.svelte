@@ -29,7 +29,7 @@
 
   async function copy(text: string) {
     if (await copyText(text)) toast.success("Copied");
-    else toast.error("Couldn't copy. Select the command and copy it.");
+    else toast.error("Unable to copy. Select the command and copy it.");
   }
 
   async function check(event: SubmitEvent) {
@@ -42,9 +42,9 @@
     );
     busy = false;
     candidate = "";
-    if (error || !data) answer = errorMessage(error, "Couldn't check the key");
+    if (error || !data) answer = errorMessage(error, "Unable to check the key");
     else if (data.matches === null) answer = data.reason;
-    else answer = data.matches ? "Matches" : "Doesn't match";
+    else answer = data.matches ? "Matches" : "Does not match";
   }
 </script>
 
@@ -106,8 +106,8 @@
     </div>
     {#if checking}
       <p class="text-muted-foreground">
-        A short code made from the vLLM API key this container runs with. The key itself isn't stored. Use Check a
-        key to test whether a key you have is that one.
+        A short code made from the vLLM API key this container runs with. The key itself is not stored. Use Check a
+        key to test whether another key is the same one.
       </p>
       <form class="flex flex-wrap items-center gap-2" onsubmit={check}>
         <Input

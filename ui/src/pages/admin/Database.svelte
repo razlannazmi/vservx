@@ -14,16 +14,16 @@
   const STATE_WORDS: Record<DatabaseRead["state"], string> = {
     new: "New",
     current: "Up to date",
-    upgrade_required: "Upgrade waiting",
-    newer_than_app: "From a newer vservx",
+    upgrade_required: "Upgrade pending",
+    newer_than_app: "From a newer version",
   };
 
   const STORE_WORDS: Record<StoreState, string> = {
     off: "Not set",
     ok: "Connected",
     unreachable: "Unreachable",
-    upgrade_required: "Upgrade waiting",
-    newer_than_app: "From a newer vservx",
+    upgrade_required: "Upgrade pending",
+    newer_than_app: "From a newer version",
   };
 
   const store = $derived(history.status);
@@ -58,7 +58,7 @@
   <div class="mx-auto max-w-3xl space-y-6">
     <header class="space-y-1.5">
       <h1 class="text-xl font-semibold tracking-tight">Database</h1>
-      <p class="text-sm text-muted-foreground">Which version of the tables this vservx runs on, and its upgrades.</p>
+      <p class="text-sm text-muted-foreground">The version of the database schema, and its upgrades.</p>
     </header>
 
     {#if info}
@@ -125,14 +125,14 @@
           </dl>
           {#if schema?.state === "upgrade_required"}
             <div class="space-y-3 rounded-xl border p-5 text-sm">
-              <p>History isn't kept until the store is upgraded. This upgrade:</p>
+              <p>History is not kept until the store is upgraded. This upgrade:</p>
               <ul class="list-disc space-y-1 pl-5">
                 {#each schema.pending as change, index (index)}
                   <li>{change}</li>
                 {/each}
               </ul>
               <p class="text-muted-foreground">
-                vservx doesn't back up the history store. Back it up with <span class="font-mono">pg_dump</span> before
+                vservx does not back up the history store. Back it up with <span class="font-mono">pg_dump</span> before
                 upgrading, for example:
                 <span class="font-mono break-all">pg_dump -Fc -f vservx-history.dump "$VSERVX_HISTORY_URL"</span>
               </p>

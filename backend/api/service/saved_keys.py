@@ -36,7 +36,7 @@ def apply_saved_key_update(key: SavedKey, update: SavedKeyUpdate) -> None:
     if "private_key" in fields or "passphrase" in fields:
         private_key = _reveal(update.private_key) if "private_key" in fields else key.private_key
         if private_key is None:
-            raise InvalidKey("The stored key can't be read; upload it again")
+            raise InvalidKey("The stored key cannot be read; upload it again")
         _set_key(key, private_key, _reveal(update.passphrase))
     if "name" in fields and update.name is not None:
         key.name = update.name

@@ -114,7 +114,7 @@ def test_differences_between_any_two() -> None:
     assert differences(a, repulled)[0] == Difference("image", "vllm/vllm-openai:v0.6.3", "vllm/vllm-openai:v0.6.3", "re-pulled")
     rekeyed = Point("c1" * 6, "sha256:a", a.config, "ffff0000", "k2")
     assert same_launch(a, rekeyed)
-    assert Difference("API key", None, None, "can't compare (vservx's key file was replaced)") in differences(a, rekeyed)
+    assert Difference("API key", None, None, "unable to compare (vservx's key file was replaced)") in differences(a, rekeyed)
 
 
 def test_fingerprint_checks(tmp_path) -> None:

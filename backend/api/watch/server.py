@@ -121,14 +121,14 @@ REFRESH_GAP = timedelta(seconds=5)
 # Instances read at the same moment on one server. Read through curl, each is an SSH session,
 # and sshd allows 10 per connection by default (MaxSessions).
 PROBES_AT_ONCE = 4
-NO_GPUS = "nvidia-smi isn't available on this server."
+NO_GPUS = "nvidia-smi is not available on this server."
 USE_HOST_NETWORKING = "vservx runs in a container: use host networking (network_mode: host) to reach this port."
 # Discoveries an image's own settings are asked for before snapshots go ahead without them.
 IMAGE_TRIES = 3
 # Units asked about in one `systemctl show`.
 SHOW_BATCH = 200
-SYSTEMD_UNREADABLE = "Couldn't read systemd services"
-NO_JOURNALCTL = "journalctl isn't available on this server, so system services' output can't be kept."
+SYSTEMD_UNREADABLE = "Unable to read systemd services"
+NO_JOURNALCTL = "journalctl is not available on this server, so system services' output cannot be kept."
 LOG_READ_TIMED_OUT = "reading it timed out"
 # Answers that mean the server has no systemd to read: not an error.
 _NO_SYSTEMD = ("System has not been booted with systemd", "Failed to connect to bus")
@@ -572,7 +572,7 @@ class ServerWatch:
         sudo_password = self.config.sudo_password
         result = await run_docker(shell, self._docker, inspect_args(names, not self._env_names_only), sudo_password)
         if not self._env_names_only and is_template_error(result):
-            logger.warning("Server %s: Docker can't run the env filter, so env values won't be shown",
+            logger.warning("Server %s: Docker cannot run the env filter, so env values will not be shown",
                            self.config.server_id)
             self._env_names_only = True
             result = await run_docker(shell, self._docker, inspect_args(names, False), sudo_password)
@@ -696,7 +696,7 @@ class ServerWatch:
                 self._known |= await self._recorder.known_systemd(self.config.server_id)
             except Exception:
                 if not self._known_failing:
-                    logger.exception("Server %s: couldn't read its systemd services from the database; "
+                    logger.exception("Server %s: unable to read its systemd services from the database; "
                                      "trying again at the next discovery", self.config.server_id)
                 self._known_failing = True
                 return False
@@ -888,7 +888,7 @@ class ServerWatch:
             recorded = await self._recorder.record(self.config.server_id, seen, utcnow(), read)
         except Exception:
             if not self._record_failing:
-                logger.exception("Server %s: couldn't save launch snapshots; trying again at the next discovery",
+                logger.exception("Server %s: unable to save launch snapshots; trying again at the next discovery",
                                  self.config.server_id)
             self._record_failing = True
             return
@@ -931,7 +931,7 @@ class ServerWatch:
                                                 instance.container.name, instance.container.id,
                                                 instance.info.version, utcnow())
         except Exception:
-            logger.exception("Server %s: couldn't save instance %s's vLLM version", self.config.server_id,
+            logger.exception("Server %s: unable to save instance %s's vLLM version", self.config.server_id,
                              instance.container.name)
 
     # Reading usage
@@ -975,7 +975,7 @@ class ServerWatch:
                     problem = f"GET {instance.framework.metrics_path} answered {metrics.status}"
             except (PortClosed, CantReachPort, TimeoutError) as exc:
                 # A hiccup between the health check and the metrics; the next round reads them.
-                problem = f"couldn't read usage: {exc or type(exc).__name__}"
+                problem = f"unable to read usage: {exc or type(exc).__name__}"
         instance.state = self._state_of(instance.container, probe, instance.ever_ready)
         if probe is Probe.PORT_CLOSED and self._in_container:
             message = USE_HOST_NETWORKING
@@ -1042,10 +1042,10 @@ class ServerWatch:
         except Exception as exc:
             if not self._resume_failing:
                 if isinstance(exc, HistoryUnavailable):
-                    logger.warning("Server %s: the history store can't answer, so state changes aren't kept "
+                    logger.warning("Server %s: the history store cannot answer, so state changes are not kept "
                                    "yet; trying again at the next discovery", self.config.server_id)
                 else:
-                    logger.exception("Server %s: couldn't read its last states from the history store; "
+                    logger.exception("Server %s: unable to read its last states from the history store; "
                                      "trying again at the next discovery", self.config.server_id)
             self._resume_failing = True
             return
@@ -1191,7 +1191,7 @@ class ServerWatch:
         if key not in self._log_failing:
             self._log_failing.add(key)
             reason = _first_line(result.stderr + result.stdout) or f"exit status {result.exit_status}"
-            logger.warning("Server %s, instance %s: couldn't read its output: %s", self.config.server_id,
+            logger.warning("Server %s, instance %s: unable to read its output: %s", self.config.server_id,
                            split_instance_key(key)[1], reason)
 
     async def tail(self, key: str, lines: int) -> list[LogLine]:

@@ -42,7 +42,7 @@ function serverCounts(servers: WorkspaceOverviewRead["servers"]): StatusCount[] 
   return [
     { tone: "ok", count: up, words: "up" },
     { tone: "warn", count: docker_problem, words: "Docker unusable" },
-    { tone: "bad", count: trouble, words: "can't connect" },
+    { tone: "bad", count: trouble, words: "unable to connect" },
     // The rest: never tested, or still being checked.
     { tone: "none", count: total - up - docker_problem - trouble, words: "not tested or checking" },
   ];

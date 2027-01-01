@@ -32,7 +32,7 @@ export async function loadWorkspaces(): Promise<void> {
  * A null icon is the default, so it follows the default if that ever changes. */
 export async function createWorkspace(name: string, icon: string | null = null): Promise<Workspace> {
   const { data, error } = await api.POST("/api/workspaces", { body: { name, icon } });
-  if (error || !data) throw new Error(errorMessage(error, "Couldn't create the workspace"));
+  if (error || !data) throw new Error(errorMessage(error, "Unable to create the workspace"));
   await loadWorkspaces();
   // Its address depends on the names already taken.
   return workspaces.list.find((each) => each.id === data.id) ?? withSlugs([data])[0];

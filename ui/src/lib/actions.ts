@@ -63,15 +63,15 @@ export function actionLine(
   return { tone: "none", text: `${done} by ${action.by} ${when(action.ended_at, now)}` };
 }
 
-/** "12 requests running and 3 waiting will be cut off.", from the latest reading; null when there are none. */
+/** "12 requests running and 3 waiting will be interrupted.", from the latest reading; null when there are none. */
 function cutOff(instance: WatchedInstanceRead): string | null {
   const counts = requestCounts(instance.usage);
-  return counts && `${counts} will be cut off.`;
+  return counts && `${counts} will be interrupted.`;
 }
 
 const CONSEQUENCE: Partial<Record<InstanceAction, string>> = {
-  stop: "It stays stopped until something starts it.",
-  kill: "Ends vLLM at once, without letting requests finish. Use it when Stop doesn't work.",
+  stop: "It remains stopped until it is started again.",
+  kill: "Ends vLLM immediately, without letting requests finish. Use it when Stop does not work.",
 };
 
 /** What to ask before an action that ends the instance. */
@@ -99,8 +99,8 @@ export function redeployNotes(source: InstanceSource, check: RedeployCheckRead, 
   }
   const file = {
     true: "Its unit file changed since systemd loaded it.",
-    false: "Its unit file hasn't changed since systemd loaded it.",
-    null: "systemd doesn't say whether its unit file changed.",
+    false: "Its unit file has not changed since systemd loaded it.",
+    null: "systemd does not report whether its unit file changed.",
   }[`${check.unit_changed}`];
   const files = source === "systemd-user" ? "every user unit file of the server's sign-in user" : "every unit file on the server";
   return [
@@ -113,8 +113,8 @@ export function redeployNotes(source: InstanceSource, check: RedeployCheckRead, 
 export function unsetWarning(check: RedeployCheckRead): string | null {
   if (check.unset.length === 0) return null;
   return (
-    `Not set, so the new container gets them blank: ${check.unset.join(", ")}. ` +
-    "This happens when they were set in someone's shell for the first deploy instead of an env file."
+    `Not set, so they will be empty in the new container: ${check.unset.join(", ")}. ` +
+    "This happens when they were set in a user's shell for the first deployment instead of in an env file."
   );
 }
 
@@ -127,13 +127,13 @@ export function canAllowActions(kind: ServerKind, owner: boolean, admin: boolean
 export function offNotice(off: ActionsOff | null, server: { kind: ServerKind }, canAllow: boolean): string | null {
   switch (off) {
     case "disabled":
-      return "Actions are turned off in vservx's settings (VSERVX_ACTIONS_ENABLED).";
+      return "Actions are disabled in vservx's settings (VSERVX_ACTIONS_ENABLED).";
     case "read_only":
       return "vservx runs in a container with read-only access to this machine.";
     case "not_allowed": {
-      if (canAllow) return "Actions are off for this server.";
+      if (canAllow) return "Actions are disabled for this server.";
       const who = server.kind === "this_machine" ? "An app admin" : "The workspace's owner";
-      return `Actions are off for this server. ${who} can turn them on.`;
+      return `Actions are disabled for this server. ${who} can enable them.`;
     }
     default:
       return null;

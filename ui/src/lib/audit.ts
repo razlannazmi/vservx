@@ -12,12 +12,12 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "admin.disable": "Disabled an account",
   "admin.enable": "Enabled an account",
   "admin.set_password": "Set an account's password",
-  "admin.signup_switch": "Switched sign-up",
-  "admin.workspace_owner": "Gave a workspace a new owner",
+  "admin.signup_switch": "Changed the sign-up setting",
+  "admin.workspace_owner": "Changed a workspace's owner",
   "database.upgrade": "Upgraded the database",
   "workspace.create": "Created the workspace",
   "workspace.rename": "Changed the workspace's name or icon",
-  "workspace.hand_over": "Handed the workspace over",
+  "workspace.hand_over": "Transferred the workspace",
   "workspace.delete": "Deleted the workspace",
   "member.add": "Added a member",
   "member.remove": "Removed a member",
@@ -26,8 +26,8 @@ export const AUDIT_ACTIONS: Record<string, string> = {
   "server.edit": "Edited a server",
   "server.delete": "Deleted a server",
   "server.accept_host_key": "Accepted a host key",
-  "server.request_lines": "Switched request lines",
-  "server.allow_actions": "Switched actions",
+  "server.request_lines": "Changed the request lines setting",
+  "server.allow_actions": "Changed the actions setting",
   "instance.start": "Started an instance",
   "instance.stop": "Stopped an instance",
   "instance.restart": "Restarted an instance",
@@ -48,7 +48,7 @@ export const WORKSPACE_ACTIONS = Object.keys(AUDIT_ACTIONS).filter((action) =>
 const REASONS: Record<string, string> = {
   account_disabled: "account disabled",
   account_pending: "waiting for approval",
-  database_upgrade: "database upgrade waiting",
+  database_upgrade: "database upgrade pending",
 };
 
 export const actionLabel = (action: string) => AUDIT_ACTIONS[action] ?? action;

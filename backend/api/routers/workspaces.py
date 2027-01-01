@@ -69,7 +69,8 @@ def _not_the_owner(member: WorkspaceMember) -> None:
     # A workspace always has exactly one owner; ownership moves only through a hand-over.
     if member.role is WorkspaceRole.OWNER:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                            detail="The owner can't leave or change role; hand the workspace to someone else first")
+                            detail="The owner cannot leave or change role; "
+                                   "transfer the workspace to another member first")
 
 
 @router.get("", response_model=list[WorkspaceRead])

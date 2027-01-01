@@ -23,7 +23,7 @@ from api.snapshots.fingerprint import check_key
 from api.snapshots.recorder import point
 
 PAGE_SIZE = 50
-CANT_CHECK = "This fingerprint was made before vservx's key file was replaced, so it can't be checked."
+CANT_CHECK = "This fingerprint was made before vservx's key file was replaced, so it cannot be checked."
 
 
 class NotFound(Exception):

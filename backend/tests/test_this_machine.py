@@ -94,20 +94,20 @@ def test_handover_to_non_admin_refused(api, w, db, member_headers):
     member_headers(WorkspaceRole.OPERATOR)
     r = api.post(f"{w}/owner", json={"user_id": user_id(db, "operator@example.com")})
     assert r.status_code == 422
-    assert r.json()["detail"] == ("This workspace has this machine in it, so only an app admin can own it. "
-                                  "Remove this machine first, or pick an admin.")
+    assert r.json()["detail"] == ("This workspace contains this machine, so only an app admin can own it. "
+                                  "Remove this machine first, or choose an admin.")
 
 
 def test_this_machine_cant_be_jump_host(api, w):
     machine = api.post(f"{w}/servers", json=THIS).json()["id"]
     r = api.post(f"{w}/servers", json=SERVER_BODY | {"jump_server_id": machine})
-    assert r.status_code == 422 and r.json()["detail"] == "This machine can't be a jump host"
+    assert r.status_code == 422 and r.json()["detail"] == "This machine cannot be a jump host"
     # A server that others jump through can't become this machine.
     api.delete(f"{w}/servers/{machine}")
     jump = api.post(f"{w}/servers", json=SERVER_BODY).json()["id"]
     api.post(f"{w}/servers", json=SERVER_BODY | {"name": "behind", "jump_server_id": jump})
     r = api.patch(f"{w}/servers/{jump}", json={"kind": "this_machine"})
-    assert r.status_code == 422 and r.json()["detail"] == "This machine can't be a jump host"
+    assert r.status_code == 422 and r.json()["detail"] == "This machine cannot be a jump host"
 
 
 def test_local_shell_reads_fake_vllm(fake_vllm):

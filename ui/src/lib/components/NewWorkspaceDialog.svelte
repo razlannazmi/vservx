@@ -38,7 +38,7 @@
     <form class="space-y-4" onsubmit={submit}>
       <Dialog.Header>
         <Dialog.Title>New workspace</Dialog.Title>
-        <Dialog.Description>A fence around a set of servers, with its own members. You'll be its owner.</Dialog.Description>
+        <Dialog.Description>A group of servers with its own members. You will be its owner.</Dialog.Description>
       </Dialog.Header>
       <div class="space-y-2">
         <Label for="new-workspace-name">Name</Label>

@@ -24,7 +24,7 @@
     } else if (response.status === 409) {
       message = "That email is already registered";
     } else {
-      message = errorMessage(error, "Couldn't create the account");
+      message = errorMessage(error, "Unable to create the account");
     }
   }
 </script>
@@ -37,7 +37,7 @@
 
     {#if sent}
       <p role="status" class="rounded-lg border px-3 py-2 text-sm">
-        An admin needs to approve your account before you can sign in.
+        An admin must approve your account before you can sign in.
       </p>
       <a href="/sign-in" onclick={followLink} class="inline-block text-sm underline underline-offset-4">Back to sign in</a>
     {:else}
@@ -65,7 +65,7 @@
 
         <Button type="submit" class="w-full" disabled={busy}>Create account</Button>
         <p class="text-center text-sm text-muted-foreground">
-          Have an account?
+          Already have an account?
           <a href="/sign-in" onclick={followLink} class="text-foreground underline underline-offset-4">Sign in</a>
         </p>
       </form>

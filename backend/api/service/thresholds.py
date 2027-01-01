@@ -22,7 +22,7 @@ def check(metric: ThresholdMetric, warning: float | None, critical: float | None
     if warning is not None and critical is not None and warning >= critical:
         raise ValueError("Warning must be below critical")
     if metric is ThresholdMetric.KV_CACHE_PERCENT and any(each is not None and each > 100 for each in (warning, critical)):
-        raise ValueError("KV cache thresholds can't be above 100%")
+        raise ValueError("KV cache thresholds cannot be above 100%")
 
 
 def _read(metric: ThresholdMetric, row: InstanceThreshold | None) -> ThresholdRead:

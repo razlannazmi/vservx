@@ -116,5 +116,5 @@ export function forgottenNote(server: ServerRead, all: ServerRead[]): string | n
   if (names.length === 0) return null;
   const [its, passwords, them] = names.length === 1 ? ["its", "password is", "it"] : ["their", "passwords are", "them"];
   const list = new Intl.ListFormat("en-GB").format(names);
-  return `${list} never passed a connection test, so ${its} saved ${passwords} deleted too. Type ${them} again there.`;
+  return `${list} never passed a connection test, so ${its} saved ${passwords} deleted too. Enter ${them} again there.`;
 }

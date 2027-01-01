@@ -38,16 +38,16 @@ LABELS = {
     InstanceAction.REDEPLOY: "Redeploy",
 }
 _OFF = {
-    ActionsOff.DISABLED: "Actions are turned off in vservx's settings (VSERVX_ACTIONS_ENABLED).",
+    ActionsOff.DISABLED: "Actions are disabled in vservx's settings (VSERVX_ACTIONS_ENABLED).",
     ActionsOff.READ_ONLY: "vservx runs in a container with read-only access to this machine.",
-    ActionsOff.NOT_ALLOWED: "Actions are off for this server.",
-    ActionsOff.NOT_CONNECTED: "vservx isn't connected to this server.",
+    ActionsOff.NOT_ALLOWED: "Actions are disabled for this server.",
+    ActionsOff.NOT_CONNECTED: "vservx is not connected to this server.",
 }
-REPLACED = "This instance was replaced since you opened it. Look again and retry."
-CHANGED = "It changed before the action could run. Look again and retry."
-CANT_READ = "vservx couldn't read the server again, so nothing was changed."
-CANT_CHECK = "vservx couldn't read the server. Try again."
-UNEXPECTED = "vservx hit an error; its log says more."
+REPLACED = "This instance was replaced after you opened it. Review it and try again."
+CHANGED = "This instance changed before the action could run. Review it and try again."
+CANT_READ = "vservx was unable to read the server again, so nothing was changed."
+CANT_CHECK = "vservx was unable to read the server. Try again."
+UNEXPECTED = "vservx encountered an error. Its log contains the details."
 
 
 class ActionRefused(Exception):
@@ -209,7 +209,7 @@ class ActionRunner:
         if action is InstanceAction.REDEPLOY and isinstance(target.compose, str):
             raise ActionRefused(target.compose)
         if action not in actions_for(target):
-            raise ActionRefused(f"{LABELS[action]} isn't possible while the instance is "
+            raise ActionRefused(f"{LABELS[action]} is not possible while the instance is "
                                 f"{target.state.replace('_', ' ')}.")
 
     def _require_free_service(self, server_uid: str, service: tuple[str, str] | None, action: InstanceAction) -> None:
@@ -245,7 +245,8 @@ class ActionRunner:
             self._audit(run, utcnow(), ActionResult.INTERRUPTED)
             raise
         except Exception:
-            logger.exception("Server %s, instance %s: %s hit an error", run.server_id, run.read.name, run.read.action)
+            logger.exception("Server %s, instance %s: %s encountered an error", run.server_id, run.read.name,
+                             run.read.action)
             outcome = Outcome(False, UNEXPECTED)
         ended = run.read.model_copy(update={
             "ended_at": utcnow(), "message": outcome.message,
@@ -314,7 +315,7 @@ class ActionRunner:
                                       .values(result=ended.result, detail=detail))
                 await session.commit()
         except Exception:
-            logger.exception("Server %s, instance %s: couldn't save how %s ended", run.server_id, ended.name,
+            logger.exception("Server %s, instance %s: unable to save how %s ended", run.server_id, ended.name,
                              ended.action)
         self._audit(run, ended.ended_at, ended.result)
 

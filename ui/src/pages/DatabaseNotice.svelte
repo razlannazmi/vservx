@@ -42,9 +42,9 @@
 
       {#if session.database === "newer_than_app"}
         <div class="space-y-1.5">
-          <h1 class="text-2xl font-semibold tracking-tight">This database comes from a newer vservx</h1>
+          <h1 class="text-2xl font-semibold tracking-tight">This database is from a newer version of vservx</h1>
           <p class="text-sm text-muted-foreground">
-            A newer version of vservx has already upgraded this database, so this version can't use it.
+            A newer version of vservx has already upgraded this database, so this version cannot use it.
             Run that newer version again, or restore a backup from before the upgrade (backups are kept
             in the <span class="font-mono">backups</span> folder next to the database).
           </p>
@@ -53,8 +53,8 @@
         <div class="space-y-1.5">
           <h1 class="text-2xl font-semibold tracking-tight">The database needs an upgrade</h1>
           <p class="text-sm text-muted-foreground">
-            This version of vservx changes the database before it can be used. Nobody else can sign in
-            until it's done.
+            This version of vservx changes the database before it can be used. No one else can sign in
+            until the upgrade is complete.
           </p>
         </div>
         {#if info && info.pending.length > 0}
@@ -74,7 +74,7 @@
         <Button onclick={upgrade} disabled={busy}>{busy ? "Upgrading…" : "Upgrade now"}</Button>
       {:else}
         <div class="space-y-1.5">
-          <h1 class="text-2xl font-semibold tracking-tight">An admin needs to upgrade the database.</h1>
+          <h1 class="text-2xl font-semibold tracking-tight">An admin must upgrade the database.</h1>
           <p class="text-sm text-muted-foreground">
             vservx was updated. Once an admin has upgraded the database, reload this page.
           </p>

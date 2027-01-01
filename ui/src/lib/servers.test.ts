@@ -43,10 +43,10 @@ test("forgottenNote names the untested servers behind a jump host", () => {
   // s3 sits behind s2, which is proven by its own host key.
   expect(forgottenNote(jump, [jump, behind(2, 1, true), behind(3, 2, false)])).toBeNull();
   expect(forgottenNote(jump, [jump, behind(4, 1, false)])).toBe(
-    "s4 never passed a connection test, so its saved password is deleted too. Type it again there.",
+    "s4 never passed a connection test, so its saved password is deleted too. Enter it again there.",
   );
   // s4 has nothing stored, but the way on to s5 still goes through it.
   expect(forgottenNote(jump, [jump, behind(4, 1, false, false), behind(5, 4, false), behind(6, 1, false)])).toBe(
-    "s5 and s6 never passed a connection test, so their saved passwords are deleted too. Type them again there.",
+    "s5 and s6 never passed a connection test, so their saved passwords are deleted too. Enter them again there.",
   );
 });

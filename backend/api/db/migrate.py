@@ -41,7 +41,7 @@ ALEMBIC_LOCK = threading.Lock()
 class PreMigrationDatabaseError(RuntimeError):
     def __init__(self, db_path: Path) -> None:
         super().__init__(
-            f"{db_path} was created before vservx had database migrations and can't be upgraded. "
+            f"{db_path} was created before vservx had database migrations and cannot be upgraded. "
             "Move it aside or delete it, then start vservx again to create a new one."
         )
 
@@ -218,7 +218,7 @@ def _back_up(db_path: Path, revision: str) -> Path:
         with closing(sqlite3.connect(db_path, isolation_level=None)) as conn:
             conn.execute("VACUUM INTO ?", (str(path),))
     except (OSError, sqlite3.Error) as exc:
-        raise UpgradeError(f"Couldn't back up the database, so it wasn't upgraded: {exc}") from exc
+        raise UpgradeError(f"Unable to back up the database, so it was not upgraded: {exc}") from exc
     return path
 
 

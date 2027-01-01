@@ -11,7 +11,7 @@
     <header class="space-y-1.5">
       <h1 class="text-xl font-semibold tracking-tight">Audit</h1>
       <p class="text-sm text-muted-foreground">
-        Who did what across vservx: sign-ins, accounts, workspaces, servers, saved keys and thresholds.
+        Actions taken across vservx: sign-ins, accounts, workspaces, servers, saved keys and thresholds.
       </p>
     </header>
     <AuditTrail {read} actions={Object.keys(AUDIT_ACTIONS)} showWorkspace />

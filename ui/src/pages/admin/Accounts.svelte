@@ -55,7 +55,7 @@
     signupOpen = open;
     const { data, error } = await api.PATCH("/api/admin/settings", { body: { signup_open: open } });
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't change sign-up"));
+      toast.error(errorMessage(error, "Unable to change the sign-up setting"));
       await loadSettings();
       return;
     }
@@ -67,7 +67,7 @@
     const { error } = await api.POST("/api/admin/accounts/{account_id}/approve", {
       params: { path: { account_id: account.id } },
     });
-    if (error) toast.error(errorMessage(error, "Couldn't approve the account"));
+    if (error) toast.error(errorMessage(error, "Unable to approve the account"));
     await load();
   }
 
@@ -79,7 +79,7 @@
   async function reject() {
     if (!rejecting) return;
     const { error } = await api.DELETE("/api/admin/accounts/{account_id}", { params: { path: { account_id: rejecting.id } } });
-    if (error) throw new Error(errorMessage(error, "Couldn't reject the sign-up"));
+    if (error) throw new Error(errorMessage(error, "Unable to reject the sign-up"));
     await load();
   }
 
@@ -105,7 +105,7 @@
     event.preventDefault();
     if (!settingPassword) return;
     savingPassword = true;
-    const saved = await update(settingPassword, { password: newPassword }, "Couldn't set the password");
+    const saved = await update(settingPassword, { password: newPassword }, "Unable to set the password");
     savingPassword = false;
     if (saved) {
       passwordOpen = false;
@@ -122,12 +122,12 @@
     <DropdownMenu.Content align="end">
       <DropdownMenu.Item
         onSelect={() =>
-          update(account, { role: account.role === "admin" ? "member" : "admin" }, "Couldn't change the role")}
+          update(account, { role: account.role === "admin" ? "member" : "admin" }, "Unable to change the role")}
       >
         {account.role === "admin" ? "Remove admin" : "Make admin"}
       </DropdownMenu.Item>
       <DropdownMenu.Item
-        onSelect={() => update(account, { is_active: !account.is_active }, "Couldn't change the account")}
+        onSelect={() => update(account, { is_active: !account.is_active }, "Unable to change the account")}
       >
         {account.is_active ? "Disable" : "Enable"}
       </DropdownMenu.Item>
@@ -151,7 +151,7 @@
         <Label for="signup-open" class="flex-col items-start gap-1">
           Sign-up open
           <span class="text-xs font-normal text-muted-foreground">
-            {signupOpen ? "Anyone can ask for an account." : "The sign-in page has no sign-up link."}
+            {signupOpen ? "Anyone can request an account." : "The sign-in page has no sign-up link."}
           </span>
         </Label>
         <Switch id="signup-open" bind:checked={() => signupOpen, setSignupOpen} />
@@ -250,7 +250,7 @@
     <form class="space-y-4" onsubmit={savePassword}>
       <Dialog.Header>
         <Dialog.Title>New password for {settingPassword?.name}</Dialog.Title>
-        <Dialog.Description>They're signed out everywhere, and sign in again with this one.</Dialog.Description>
+        <Dialog.Description>They are signed out everywhere, and must sign in again with this password.</Dialog.Description>
       </Dialog.Header>
       <div class="space-y-2">
         <Label for="admin-new-password">New password</Label>

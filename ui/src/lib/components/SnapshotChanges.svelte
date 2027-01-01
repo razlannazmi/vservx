@@ -31,7 +31,7 @@
   // The muted line under the first: when vservx noticed it late, and when a removed one was last seen.
   function times(entry: SnapshotEntryRead): string[] {
     const parts: string[] = [];
-    if (noticedLate(entry)) parts.push(`noticed ${localDateTime(entry.noticed_at)}`);
+    if (noticedLate(entry)) parts.push(`detected ${localDateTime(entry.noticed_at)}`);
     if (entry.kind === "removed" && entry.last_seen) parts.push(`last seen ${localDateTime(entry.last_seen)}`);
     return parts;
   }
@@ -39,7 +39,7 @@
 
 {#if entries.length === 0}
   <p class="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-    No snapshots yet. vservx takes one the first time it sees each container.
+    No snapshots yet. vservx takes one when it first detects each container.
   </p>
 {:else}
   <ol class="divide-y rounded-lg border text-xs">
@@ -53,7 +53,7 @@
             class="mt-1 size-3.5 shrink-0 accent-foreground"
             checked={picks.includes(entry.id)}
             disabled={removed}
-            aria-label={`Pick the snapshot of ${localDateTime(entry.happened_at)}`}
+            aria-label={`Select the snapshot of ${localDateTime(entry.happened_at)}`}
             onchange={() => onpick(entry.id)}
           />
         {/if}

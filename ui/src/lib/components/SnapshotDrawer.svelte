@@ -118,7 +118,7 @@
           });
     if (run !== listRun) return;
     if (result.error || !result.data) {
-      listError = errorMessage(result.error, "Couldn't load snapshots");
+      listError = errorMessage(result.error, "Unable to load snapshots");
       return;
     }
     listError = null;
@@ -152,7 +152,7 @@
     });
     if (run !== compareRun) return;
     comparison = data ?? null;
-    compareError = error ? errorMessage(error, "Couldn't compare these snapshots") : null;
+    compareError = error ? errorMessage(error, "Unable to compare these snapshots") : null;
   }
 
   function switchTo(view: DrawerState["view"]) {
@@ -272,7 +272,7 @@
         </Button>
       </div>
       {#if picking && picks.length < 2}
-        <p class="text-xs text-muted-foreground">Pick two snapshots to compare.</p>
+        <p class="text-xs text-muted-foreground">Select two snapshots to compare.</p>
       {/if}
       {#if listError}
         <p class="text-sm text-muted-foreground">{listError}</p>

@@ -57,9 +57,9 @@
         },
       );
       if (data) found = data;
-      else failed = errorMessage(error, "Couldn't check the server");
+      else failed = errorMessage(error, "Unable to check the server");
     } catch {
-      failed = "Couldn't reach vservx.";
+      failed = "Unable to reach vservx.";
     }
     if (mine === opening) [check, problem] = [found, failed];
   }
@@ -87,7 +87,7 @@
     </AlertDialog.Header>
     <div class="min-w-0 space-y-2 text-sm" aria-live="polite">
       {#if check?.problem}
-        <p>It can't be redeployed now:</p>
+        <p>This instance cannot be redeployed now:</p>
         <pre class="max-h-60 overflow-auto font-mono text-xs break-words whitespace-pre-wrap text-destructive">{check.problem}</pre>
       {:else if check}
         {@const warning = unsetWarning(check)}

@@ -53,7 +53,7 @@
   const problem = $derived.by(() => {
     const low = value(warning);
     const high = value(critical);
-    if (!fits(low) || !fits(high)) return info.max === undefined ? "Values can't be below 0." : `Values go from 0 to ${info.max}.`;
+    if (!fits(low) || !fits(high)) return info.max === undefined ? "Values cannot be below 0." : `Values must be between 0 and ${info.max}.`;
     if (low !== null && high !== null && low >= high) return "Warning must be below critical.";
     return null;
   });
@@ -75,7 +75,7 @@
     );
     busy = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't save thresholds"));
+      toast.error(errorMessage(error, "Unable to save thresholds"));
       return;
     }
     onsaved(data);
@@ -90,7 +90,7 @@
     );
     busy = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't reset thresholds"));
+      toast.error(errorMessage(error, "Unable to reset thresholds"));
       return;
     }
     onsaved(data);
@@ -103,7 +103,7 @@
     <form class="space-y-4" onsubmit={save}>
       <Dialog.Header>
         <Dialog.Title>Thresholds · {info.title}</Dialog.Title>
-        <Dialog.Description>For {name} on {serverName}. Everyone in the workspace sees them.</Dialog.Description>
+        <Dialog.Description>For {name} on {serverName}. Visible to everyone in the workspace.</Dialog.Description>
       </Dialog.Header>
       <div class="space-y-3">
         <div class="grid grid-cols-[6rem_1fr_2rem] items-center gap-2">
@@ -118,7 +118,7 @@
           <Input id="threshold-critical" type="number" min="0" max={info.max} step="any" bind:value={critical} />
           <span class="text-sm text-muted-foreground">{info.unit}</span>
         </div>
-        <p class="text-xs text-muted-foreground">Above the value counts. Leave a box empty for no line.</p>
+        <p class="text-xs text-muted-foreground">A threshold applies to readings above its value. Leave a field empty for no threshold.</p>
         <p class="min-h-4 text-xs text-destructive" aria-live="polite">{problem ?? ""}</p>
       </div>
       <Dialog.Footer class="sm:justify-between">

@@ -65,7 +65,7 @@ def test_docker_access_falls_back_to_sudo() -> None:
     runner = FakeRunner({"docker ": denied, "sudo -n ": needs, "sudo -S ": rejected})
     assert asyncio.run(probe_docker(runner, "bad"))[0].status is DockerStatus.SUDO_PASSWORD_REJECTED
     missing = FakeRunner({"docker ": CommandResult(127, "", "bash: docker: command not found")})
-    assert asyncio.run(probe_docker(missing, None))[0].message == "Docker isn't installed on this server."
+    assert asyncio.run(probe_docker(missing, None))[0].message == "Docker is not installed on this server."
 
 
 def test_recognises_and_describes_vllm_containers() -> None:

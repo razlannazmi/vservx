@@ -9,7 +9,7 @@
 <ConfirmDialog
   bind:open
   title="Sign out?"
-  message="You'll need your email and password to sign in again."
+  message="You will need your email and password to sign in again."
   confirmLabel="Sign out"
   onConfirm={signOut}
 />

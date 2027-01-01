@@ -54,7 +54,7 @@
       params: { path: { ...path, key_id: deleting.id } },
     });
     // Refused while a server still signs in with it: the backend says how many.
-    if (error) throw new Error(errorMessage(error, "Couldn't delete the key"));
+    if (error) throw new Error(errorMessage(error, "Unable to delete the key"));
     await load();
   }
 </script>
@@ -136,7 +136,7 @@
 <ConfirmDialog
   bind:open={confirmOpen}
   title={`Delete “${deleting?.name ?? ""}”?`}
-  message="vservx forgets this key. It refuses while a server still signs in with it."
+  message="This key is deleted from vservx. A key that a server still signs in with cannot be deleted."
   confirmLabel="Delete"
   onConfirm={remove}
 />

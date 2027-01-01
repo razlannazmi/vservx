@@ -58,16 +58,16 @@ def test_reads_compose_labels() -> None:
 
 
 @pytest.mark.parametrize("labels, image, reason", [
-    ({"project": "", "service": "", "config_files": ""}, IMAGE, "Only for containers started by docker compose."),
-    ({"service": "--help me"}, IMAGE, "Only for containers started by docker compose."),
+    ({"project": "", "service": "", "config_files": ""}, IMAGE, "Redeploy is only for containers started by docker compose."),
+    ({"service": "--help me"}, IMAGE, "Redeploy is only for containers started by docker compose."),
     ({"oneoff": "True"}, IMAGE, "one-off"),
-    ({"config_files": "-"}, IMAGE, "isn't a file"),
-    ({"config_files": "compose.yaml"}, IMAGE, "isn't a file"),
-    ({"working_dir": "/srv/a\nb"}, IMAGE, "isn't a file"),
-    ({}, None, "couldn't read"),
+    ({"config_files": "-"}, IMAGE, "did not record a file"),
+    ({"config_files": "compose.yaml"}, IMAGE, "did not record a file"),
+    ({"working_dir": "/srv/a\nb"}, IMAGE, "did not record a file"),
+    ({}, None, "unable to read"),
     # An image can claim to be started by compose, from a file it can write itself.
-    ({}, replace(IMAGE, compose_paths=frozenset({"config_files"})), "can't be trusted"),
-    ({}, replace(IMAGE, compose_paths=frozenset({"environment_file"})), "can't be trusted"),
+    ({}, replace(IMAGE, compose_paths=frozenset({"config_files"})), "cannot be trusted"),
+    ({}, replace(IMAGE, compose_paths=frozenset({"environment_file"})), "cannot be trusted"),
 ])
 def test_untrusted_or_missing_source(labels: dict[str, str], image: ImageDefaults | None, reason: str) -> None:
     assert reason in read_source(_container(**labels), image)
@@ -93,7 +93,7 @@ def test_redeploy_is_offered_for_compose(watching: None, api: TestClient, w: str
         return next(iter(api.get(f"{server}/watch").json()["instances"]), {})
 
     plain = wait_for(instance, lambda i: i.get("state") == "ready")
-    assert plain["redeploy_message"] == "Only for containers started by docker compose."
+    assert plain["redeploy_message"] == "Redeploy is only for containers started by docker compose."
     assert "redeploy" not in plain["actions"]
     host.compose()
     offered = wait_for(instance, lambda i: i["redeploy_message"] is None)
@@ -152,15 +152,15 @@ def test_files_that_cannot_be_checked() -> None:
     env = "/srv/.env"
     good = [ME, ("path", A), ROOT, SRV, MINE, DONE]
     missing, unreadable = ("missing", "/srv"), ("unreadable", "/srv")
-    assert f"can't read {A}" in _found(SRV, end=missing)[1]
-    for rows, says in (((ROOT, SRV, missing), None), ((ROOT, SRV, unreadable), f"can't read {env}"),
-                       ((ROOT, missing), "couldn't check")):
+    assert f"cannot read {A}" in _found(SRV, end=missing)[1]
+    for rows, says in (((ROOT, SRV, missing), None), ((ROOT, SRV, unreadable), f"cannot read {env}"),
+                       ((ROOT, missing), "unable to check")):
         problem = parse_files(_files(*good, ("path", env), *rows), [A, env], optional=[env])[1]
         assert problem is None if says is None else says in problem
     # Nothing said about a file, or about a folder above it, is no permission.
     for rows, paths in ((good, [A, "/srv/b.yaml"]), (good[1:], [A]), ([*good[:3], *good[4:]], [A]), (good[:4], [A]),
                         ([*good[:4], DONE], [A]), ([], [A])):
-        assert "couldn't check" in parse_files(_files(*rows), paths)[1]
+        assert "unable to check" in parse_files(_files(*rows), paths)[1]
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a POSIX shell")
@@ -234,7 +234,7 @@ def test_check_of_a_good_file(client: TestClient) -> None:
     resolved = Compose(**{"config | sha256sum": CommandResult(0, f"{'34' * 32}  -\n", "")})
     assert len({each.fingerprint for each in (found, _check(edited), _check(resolved))}) == 3
     nothing = Compose(**{"config | sha256sum": CommandResult(0, f"{sha256(b'').hexdigest()}  -\n", "")})
-    assert "couldn't read" in _check(nothing).problem
+    assert "unable to read" in _check(nothing).problem
 
 
 def test_check_reports_unset_variables(client: TestClient) -> None:
@@ -246,7 +246,7 @@ def test_check_reports_unset_variables(client: TestClient) -> None:
 
 
 @pytest.mark.parametrize("command, result, problem", [
-    ("compose version", CommandResult(1, "", "docker: 'compose' is not a docker command.\n"), "needs the compose plugin"),
+    ("compose version", CommandResult(1, "", "docker: 'compose' is not a docker command.\n"), "requires the compose plugin"),
     ("compose --project-name=llm", CommandResult(15, "", "yaml: line 4: vllm-key\n"), "yaml: line 4: "),
     ("--profile", CommandResult(1, "", "no such service: web\n"), "The service web is no longer in the compose file."),
     # Older compose replaces a changed network under every container that's on it.
@@ -337,8 +337,8 @@ def test_changes_during_the_trial_stop_the_redeploy(client: TestClient) -> None:
 
     outcome, ran = _redeploy(Edited())
     assert "changed since you checked" in outcome.message and ran == ["run", "rm"]
-    outcome, ran = _redeploy(Compose(), off="Actions are off for this server.")
-    assert outcome == Outcome(False, "Actions are off for this server.") and ran == ["run", "rm"]
+    outcome, ran = _redeploy(Compose(), off="Actions are disabled for this server.")
+    assert outcome == Outcome(False, "Actions are disabled for this server.") and ran == ["run", "rm"]
 
 
 def test_compose_gets_no_for_an_answer(client: TestClient) -> None:
@@ -376,10 +376,10 @@ def test_failed_up_says_whether_the_old_container_is_gone(client: TestClient) ->
     outcome, _ = _redeploy(Compose(**{f"{COMPOSE} up": failed, "ps -aq": CommandResult(0, "4ab1\n", "")}))
     assert outcome == Outcome(False, "port is already allocated")
     outcome, _ = _redeploy(Compose(**{f"{COMPOSE} up": failed, "ps -aq": CommandResult(0, "", "")}))
-    assert outcome.message == "port is already allocated\nThe old container is gone. Its settings are in Snapshots."
+    assert outcome.message == "port is already allocated\nThe old container no longer exists. Its settings are in Snapshots."
     # Compose goes on without the connection.
     outcome, _ = _redeploy(Compose(**{f"{COMPOSE} up": OSError("gone")}))
-    assert outcome.unsettled and "may yet finish" in outcome.message
+    assert outcome.unsettled and "may still finish" in outcome.message
 
 
 def test_one_action_at_a_time_on_a_service(watching: None, api: TestClient, w: str, sshd: Sshd,

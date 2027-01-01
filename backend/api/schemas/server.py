@@ -46,7 +46,7 @@ def check_kind_fields(
             raise ValueError("host, username and auth_type are required for an SSH server")
         check_auth_fields(auth_type, password, ssh_key_id)
     elif any(value is not None for value in (host, username, auth_type, password, ssh_key_id, jump_server_id)) or jump_only:
-        raise ValueError("This machine takes no host, login, key or jump settings")
+        raise ValueError("This machine does not accept host, login, key or jump settings")
 
 
 class ServerBase(BaseModel):

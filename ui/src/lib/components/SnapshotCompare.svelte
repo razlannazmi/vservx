@@ -30,7 +30,7 @@
 
   async function copy(text: string | null) {
     if (await copyText(text ?? "")) toast.success("Copied");
-    else toast.error("Couldn't copy. Select the command and copy it.");
+    else toast.error("Unable to copy. Select the command and copy it.");
   }
 
   const MARK = { same: "  ", add: "+ ", del: "- " } as const;

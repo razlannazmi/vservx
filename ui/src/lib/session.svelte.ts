@@ -51,10 +51,10 @@ export async function signIn(email: string, password: string): Promise<{ ok: tru
   if (error) {
     if (response.status === 401) return { ok: false, message: "Incorrect email or password" };
     // A non-admin while an upgrade waits: only an admin can do anything now.
-    if (response.status === 503) return { ok: false, message: "An admin needs to upgrade the database." };
+    if (response.status === 503) return { ok: false, message: "An admin must upgrade the database." };
     // Waiting for approval, or disabled: the backend says which.
     const detail = (error as { detail?: unknown }).detail;
-    return { ok: false, message: typeof detail === "string" ? detail : "Couldn't sign in" };
+    return { ok: false, message: typeof detail === "string" ? detail : "Unable to sign in" };
   }
   const { data: me } = await api.GET("/api/auth/me");
   session.user = me ?? null;
@@ -74,7 +74,7 @@ export async function signOut(): Promise<void> {
  * words to show when it fails. */
 export async function signOutEverywhere(): Promise<void> {
   const { error } = await api.POST("/api/auth/logout-everywhere");
-  if (error) throw new Error(errorMessage(error, "Couldn't sign out everywhere"));
+  if (error) throw new Error(errorMessage(error, "Unable to sign out everywhere"));
   location.replace("/sign-in");
 }
 

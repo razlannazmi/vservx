@@ -12,9 +12,9 @@ from api.snapshots.secrets import SECRET_FLAGS, placeholder
 COVERS = (
     "Covers image, entrypoint and arguments, env, ports, network, IPC, PID, shm size, GPUs, runtime, volumes, "
     "restart policy, ulimits, devices, privileged, capabilities, user and working directory. "
-    "Anything else isn't included."
+    "Nothing else is included."
 )
-UNIT_COVERS = "The unit file and its drop-ins, as on disk. Files named in EnvironmentFile= aren't included."
+UNIT_COVERS = "The unit file and its drop-ins, as on disk. Files named in EnvironmentFile= are not included."
 ENV_HIDDEN_LINE = "This server's Docker is too old for vservx to separate secrets, so no env values are shown."
 
 # Only the placeholders masking writes into arguments; any other <WORD> is quoted like normal text.

@@ -75,7 +75,7 @@ async def build_hops(session: AsyncSession, server: Server) -> list[tuple[Server
     while jump_id is not None:
         # check_links prevents both; this guards against a database edited by hand.
         if jump_id == server.id or any(s.id == jump_id for s in chain):
-            raise ValueError("The jump host chain loops back on itself")
+            raise ValueError("The jump host chain contains a loop")
         if len(chain) > MAX_JUMP_HOSTS:
             raise ValueError(f"More than {MAX_JUMP_HOSTS} jump hosts in front of {server.name}")
         jump = stored.get(jump_id)
@@ -186,7 +186,7 @@ async def accept_host_key(session: AsyncSession, server: Server, fingerprint: st
         except TimeoutError:
             raise ChainUnreachable(f"No answer from {where} within {timeout:g} seconds") from None
         except (OSError, asyncssh.Error, ValueError) as exc:
-            raise ChainUnreachable(f"Can't reach {where}: {exc}") from None
+            raise ChainUnreachable(f"Unable to reach {where}: {exc}") from None
     if fingerprint_of(presented) != fingerprint:
         raise HostKeyMismatch
     switched_off = []

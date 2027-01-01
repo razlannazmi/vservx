@@ -141,8 +141,8 @@ async def change_owner(session: AsyncSession, workspace: Workspace, user_id: int
     if await has_this_machine(session, workspace.id):
         new_owner = await session.get(User, user_id)
         if new_owner is None or new_owner.role is not UserRole.ADMIN or not new_owner.is_active or new_owner.is_pending:
-            raise ValueError("This workspace has this machine in it, so only an app admin can own it. "
-                             "Remove this machine first, or pick an admin.")
+            raise ValueError("This workspace contains this machine, so only an app admin can own it. "
+                             "Remove this machine first, or choose an admin.")
 
     # Demote first and flush, so the one-owner index never sees two owners.
     await session.execute(
