@@ -56,8 +56,8 @@ def require_retyped(server: Server, given: Collection[str], what: str) -> None:
     missing = [label for name, label in (("password", "sign-in"), ("sudo_password", "sudo"))
                if getattr(server, name) is not None and name not in given]
     if missing:
-        raise ValueError(f"{what}, so type the {' and '.join(missing)} password{'s' if len(missing) > 1 else ''} again. "
-                         "A stored password is only used for the machine and user it was saved for.")
+        raise ValueError(f"{what}, so enter the {' and '.join(missing)} password{'s' if len(missing) > 1 else ''} "
+                         "again. A stored password is used only for the machine and user it was saved for.")
 
 
 def apply_server_update(server: Server, update: ServerUpdate) -> bool:
@@ -135,7 +135,7 @@ async def _jump_hosts_in_front(session: AsyncSession, server: Server) -> int:
     jump_id = server.jump_server_id
     while jump_id is not None:
         if jump_id == server.id:
-            raise ValueError("A server can't be its own jump host, directly or through others")
+            raise ValueError("A server cannot be its own jump host, directly or through others")
         count += 1
         if count > MAX_JUMP_HOSTS:
             raise ValueError(f"A server can have at most {MAX_JUMP_HOSTS} jump hosts in front of it")
@@ -144,7 +144,7 @@ async def _jump_hosts_in_front(session: AsyncSession, server: Server) -> int:
         if jump is None or jump.workspace_id != server.workspace_id:
             raise ValueError(f"Jump server {jump_id} does not exist")
         if jump.kind is ServerKind.THIS_MACHINE:
-            raise ValueError("This machine can't be a jump host")
+            raise ValueError("This machine cannot be a jump host")
         jump_id = jump.jump_server_id
     return count
 
@@ -170,7 +170,7 @@ async def check_links(session: AsyncSession, server: Server) -> None:
     with session.no_autoflush:
         # Servers that jump through this one would build a hop with no host.
         if server.kind is ServerKind.THIS_MACHINE and server.id is not None and await count_servers_behind(session, server.id):
-            raise ValueError("This machine can't be a jump host")
+            raise ValueError("This machine cannot be a jump host")
         if server.ssh_key_id is not None:
             key = await session.get(SavedKey, server.ssh_key_id)
             # Another workspace's key is as good as missing.

@@ -30,9 +30,9 @@
 <div class="flex flex-1 items-center justify-center p-6">
   <form class="w-full max-w-sm space-y-6" onsubmit={submit}>
     <div class="space-y-1.5">
-      <h1 class="text-2xl font-semibold tracking-tight">You're not in any workspaces yet</h1>
+      <h1 class="text-2xl font-semibold tracking-tight">You are not a member of any workspace yet</h1>
       <p class="text-sm text-muted-foreground">
-        A workspace keeps a set of servers, and the people who can see them, apart from the rest.
+        A workspace groups a set of servers with the people who can see them.
       </p>
     </div>
     <div class="space-y-2">

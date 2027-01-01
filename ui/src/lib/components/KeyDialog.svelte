@@ -54,7 +54,7 @@
       : await api.POST("/api/workspaces/{workspace_id}/ssh-keys", { params: { path }, body: { name: name.trim(), ...secret } });
     busy = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't save the key"));
+      toast.error(errorMessage(error, "Unable to save the key"));
       return;
     }
     open = false;
@@ -69,8 +69,8 @@
         <Dialog.Title>{replacing ? `Replace “${replacing.name}”` : "Add a key"}</Dialog.Title>
         <Dialog.Description>
           {replacing
-            ? "Servers that use this key sign in with the new one from now on."
-            : "A private key this workspace's servers can sign in with. vservx never shows it again."}
+            ? "Servers that use this key will sign in with the new one."
+            : "A private key this workspace's servers can sign in with. vservx does not show it again."}
         </Dialog.Description>
       </Dialog.Header>
       {#if !replacing}

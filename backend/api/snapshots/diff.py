@@ -9,7 +9,7 @@ from api.snapshots.command import shm_text
 from api.snapshots.config import Config, LaunchConfig, UnitConfig
 from api.snapshots.secrets import placeholder
 
-KEY_FILE_REPLACED = "can't compare (vservx's key file was replaced)"
+KEY_FILE_REPLACED = "unable to compare (vservx's key file was replaced)"
 
 
 @dataclass(frozen=True)

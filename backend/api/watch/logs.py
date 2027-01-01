@@ -17,10 +17,10 @@ from api.watch.shell import CommandResult
 
 # A Docker log line: an RFC 3339 time with up to nanoseconds, a space, then the text.
 _DOCKER_LINE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d) ?(.*)$")
-JOURNAL_HINT = "Can't read system service logs: add {user} to the systemd-journal group"
-JOURNAL_CONTAINER_HINT = ("Can't read system service logs: give vservx's container the host's systemd-journal "
-                          "group (group_add in compose.yaml)")
-LOG_DRIVER_PROBLEM = "Docker can't read this container's logs (log driver {driver})"
+JOURNAL_HINT = "Unable to read system service logs: add {user} to the systemd-journal group"
+JOURNAL_CONTAINER_HINT = ("Unable to read system service logs: add the host's systemd-journal group to vservx's "
+                          "container (group_add in compose.yaml)")
+LOG_DRIVER_PROBLEM = "Docker cannot read this container's logs (log driver {driver})"
 _JOURNAL_DENIED = ("insufficient permissions", "not seeing messages from other users")
 
 

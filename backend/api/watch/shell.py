@@ -277,7 +277,7 @@ def timeout_message(host: str, port: int, path: str, received: bytearray) -> str
     """Whether an answer arrived tells "never answered" from "answered, but never ended"."""
     first = bytes(received).split(b"\r\n", 1)[0].decode("latin-1")
     arrived = f"{len(received)} bytes arrived, starting {first!r}" if received else "nothing arrived"
-    return f"GET {path} on {host}:{port} didn't end within {HTTP_TIMEOUT:g} s; {arrived}"
+    return f"GET {path} on {host}:{port} did not end within {HTTP_TIMEOUT:g} s; {arrived}"
 
 
 class Shell:

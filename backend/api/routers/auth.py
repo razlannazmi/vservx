@@ -97,7 +97,7 @@ async def logout_everywhere(user: CurrentUserDep, request: Request, response: Re
 async def sign_up(data: SignupRequest, request: Request, session: SessionDep, limits: SignInLimitsDep) -> dict[str, str]:
     """Ask for an account. It can't sign in until an app admin approves it."""
     if not await signup_open(session):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign-up is turned off")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign-up is disabled")
     # Before the email check too, so it can't be used to list registered emails quickly.
     limits.attempt_sign_up(client_ip(request))
     # Saying so spares someone with a typo from waiting for an approval that never comes.
@@ -108,7 +108,7 @@ async def sign_up(data: SignupRequest, request: Request, session: SessionDep, li
     session.add(account)
     await session.commit()
     record_audit(request, "account.sign_up", user=account)
-    return {"detail": "An admin needs to approve your account before you can sign in."}
+    return {"detail": "An admin must approve your account before you can sign in."}
 
 
 @router.get("/me", response_model=UserRead)

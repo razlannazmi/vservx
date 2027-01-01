@@ -156,11 +156,11 @@ async def _connect_hop(
     except TimeoutError:
         return _failed(hop, ConnectionFailure.TIMEOUT, f"No answer from {where} within {timeout:g} seconds"), None
     except OSError as exc:
-        return _failed(hop, ConnectionFailure.UNREACHABLE, f"Can't reach {where}: {exc.strerror or exc}"), None
+        return _failed(hop, ConnectionFailure.UNREACHABLE, f"Unable to reach {where}: {exc.strerror or exc}"), None
     except asyncssh.ChannelOpenError as exc:
         # The jump host in front couldn't open a connection to this hop.
         return _failed(hop, ConnectionFailure.UNREACHABLE,
-                       f"Can't reach {where} from the previous hop: {exc.reason}"), None
+                       f"Unable to reach {where} from the previous hop: {exc.reason}"), None
     except (asyncssh.Error, ValueError) as exc:
         return _failed(hop, ConnectionFailure.ERROR, str(exc)), None
     key = connection.get_server_host_key()
@@ -201,7 +201,7 @@ async def run_connection_test(hops: Sequence[Hop], timeout: float) -> ChainRepor
                                        message=f"Logged in, but no answer to a command within {timeout:g} seconds")
             except (asyncssh.Error, OSError) as exc:
                 outcomes[-1] = replace(outcomes[-1], ok=False, reason=ConnectionFailure.ERROR,
-                                       message=f"Logged in, but couldn't run a command: {exc}")
+                                       message=f"Logged in, but unable to run a command: {exc}")
     ok = bool(outcomes) and all(outcome.ok for outcome in outcomes)
     elapsed_ms = int((time.monotonic() - started) * 1000)
     return ChainReport(ok, hostname if ok else None, elapsed_ms, outcomes)

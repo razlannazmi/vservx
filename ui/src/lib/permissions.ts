@@ -7,7 +7,7 @@ export function canOperate(role: WorkspaceRole): boolean {
   return role === "operator" || role === "owner";
 }
 
-/** Manage members, rename, hand over or delete the workspace. */
+/** Manage members, rename, transfer or delete the workspace. */
 export function isOwner(role: WorkspaceRole): boolean {
   return role === "owner";
 }
@@ -27,13 +27,13 @@ export const ROLE_COVERAGE: { label: string; roles: WorkspaceRole[] }[] = [
   },
   { label: "Allow actions on a server", roles: ["owner"] },
   { label: "Add and remove members, change their roles", roles: ["owner"] },
-  { label: "Rename, hand over or delete the workspace", roles: ["owner"] },
-  // The owner hands the workspace over first.
+  { label: "Rename, transfer or delete the workspace", roles: ["owner"] },
+  // The owner transfers the workspace first.
   { label: "Leave the workspace", roles: ["viewer", "operator"] },
 ];
 
 export const ROLE_HELP: Record<WorkspaceRole, string> = {
   viewer: "Sees the servers, keys and members, and tests connections and instances.",
   operator: "Also adds, edits and deletes servers and keys, and accepts changed host keys.",
-  owner: "Also manages members, and renames, hands over or deletes the workspace.",
+  owner: "Also manages members, and renames, transfers or deletes the workspace.",
 };

@@ -14,7 +14,7 @@
   // - With a history store: the dashboard's window, filtered by level and text on the server.
   // - While that window is live, the newest page is read again every few seconds.
   // - "Load older" reads the page before. Following stops while older lines are shown, so no lines go
-  //   missing between pages; "Back to newest" starts it again.
+  //   missing between pages; "Return to newest" starts it again.
   // - Without a store: the newest lines, read when it opens and on Refresh, and filtered here.
   let {
     workspaceId,
@@ -120,7 +120,7 @@
     if (mine !== asked || selected !== key) return;
     loading = false;
     if (error || !data) {
-      failure = errorMessage(error, "Couldn't read the logs");
+      failure = errorMessage(error, "Unable to read the logs");
       return;
     }
     failure = null;
@@ -167,16 +167,16 @@
     </p>
   {/if}
   {#if !stored}
-    <p class="text-xs text-muted-foreground">Connect a history database to keep logs. These are the newest lines, read now.</p>
+    <p class="text-xs text-muted-foreground">Connect a history database to keep logs. Only the newest lines are shown.</p>
   {/if}
 
   <div class="flex flex-wrap items-center gap-2">
     <Select.Root type="single" bind:value={() => level ?? ALL, (value) => (level = value === ALL ? null : (value as LogLevel))}>
-      <Select.Trigger class="w-36" aria-label="Lowest level shown">{level ? `${level} and up` : "All levels"}</Select.Trigger>
+      <Select.Trigger class="w-36" aria-label="Lowest level shown">{level ? `${level} and above` : "All levels"}</Select.Trigger>
       <Select.Content>
         <Select.Item value={ALL} label="All levels" />
         {#each LOG_LEVELS as each (each)}
-          <Select.Item value={each} label={`${each} and up`} />
+          <Select.Item value={each} label={`${each} and above`} />
         {/each}
       </Select.Content>
     </Select.Root>
@@ -184,7 +184,7 @@
     {#if !persistent}
       <Button size="sm" variant="outline" disabled={loading} onclick={() => load(null)}>Refresh</Button>
     {:else if older}
-      <Button size="sm" variant="outline" onclick={() => (older = false)}>Back to newest</Button>
+      <Button size="sm" variant="outline" onclick={() => (older = false)}>Return to newest</Button>
     {/if}
     <span class="ml-auto text-xs text-muted-foreground" aria-live="polite">
       {#if follows}Following{:else if loading}Loading…{/if}

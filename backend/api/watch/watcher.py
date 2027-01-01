@@ -115,7 +115,7 @@ class Watcher:
                 await self._sync()
             except Exception:
                 # Watching goes on with what it had; the next sync tries again.
-                logger.exception("Couldn't bring server watching in step with the database")
+                logger.exception("Unable to synchronise server watching with the database")
 
     async def _sync(self) -> None:
         async with self._sessionmaker() as session:

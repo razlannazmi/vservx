@@ -74,7 +74,7 @@
     missing = response.status === 409;
     if (missing) return;
     if (error || !data) {
-      failure = errorMessage(error, "Couldn't read vservx's log");
+      failure = errorMessage(error, "Unable to read vservx's log");
       return;
     }
     failure = null;
@@ -88,7 +88,7 @@
     <header class="space-y-1.5">
       <h1 class="text-xl font-semibold tracking-tight">Logs</h1>
       <p class="text-sm text-muted-foreground">
-        vservx's own log: every warning and error, and its own notes. Models' output is on each instance's Logs tab.
+        vservx's own log: all warnings and errors, and informational messages. Model output is on each instance's Logs tab.
       </p>
     </header>
 
@@ -97,16 +97,16 @@
     {:else}
       <div class="flex flex-wrap items-center gap-2">
         <Select.Root type="single" bind:value={() => level ?? ALL, (value) => (level = value === ALL ? null : (value as LogLevel))}>
-          <Select.Trigger class="w-36" aria-label="Lowest level shown">{level ? `${level} and up` : "All levels"}</Select.Trigger>
+          <Select.Trigger class="w-36" aria-label="Lowest level shown">{level ? `${level} and above` : "All levels"}</Select.Trigger>
           <Select.Content>
             <Select.Item value={ALL} label="All levels" />
             {#each LOG_LEVELS as each (each)}
-              <Select.Item value={each} label={`${each} and up`} />
+              <Select.Item value={each} label={`${each} and above`} />
             {/each}
           </Select.Content>
         </Select.Root>
         <Select.Root type="single" bind:value={() => since, (value) => (since = value as Since)}>
-          <Select.Trigger class="w-44" aria-label="How far back">
+          <Select.Trigger class="w-44" aria-label="Time range">
             {SINCE_OPTIONS.find((option) => option.value === since)?.label}
           </Select.Trigger>
           <Select.Content>
@@ -127,7 +127,7 @@
 
       {#if entries.length === 0}
         <p class="rounded-xl border px-5 py-8 text-center text-sm text-muted-foreground">
-          {loading ? "Loading…" : "Nothing logged for these filters"}
+          {loading ? "Loading…" : "No entries match these filters"}
         </p>
       {:else}
         <ol class="divide-y rounded-xl border font-mono text-xs leading-5">

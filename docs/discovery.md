@@ -11,7 +11,7 @@ Each instance shows its state, model, port, context length, GPUs and vLLM versio
 | Ready | vLLM answers its health check |
 | Starting | It's running, but vLLM hasn't answered yet |
 | Not responding | It was ready, but doesn't answer now |
-| Can't reach | vservx has no way to reach its port; the instance says why |
+| Unreachable | vservx has no way to reach its port; the instance says why |
 | Restarting | Docker or systemd is restarting it |
 | Crashed | It exited with an error code or ran out of memory. A force-killed container reads this too. |
 | Stopped | It exited normally, or hasn't been started |

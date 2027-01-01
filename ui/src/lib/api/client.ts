@@ -112,7 +112,7 @@ export const api = createClient<paths>({ baseUrl: "" });
 api.use(signals);
 
 /** The words to show for a failed request: FastAPI's detail, or the first validation message. */
-export function errorMessage(error: unknown, fallback = "Something went wrong"): string {
+export function errorMessage(error: unknown, fallback = "An unexpected error occurred"): string {
   const detail = (error as { detail?: unknown } | null | undefined)?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail) && typeof detail[0]?.msg === "string") return detail[0].msg;

@@ -185,7 +185,7 @@
     });
     refreshing = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't refresh"));
+      toast.error(errorMessage(error, "Unable to refresh"));
       return;
     }
     view = data;
@@ -382,7 +382,7 @@
         </p>
       {:else if (current.state === "connected" || current.state === "checking") && !current.docker_message}
         <p class="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          Looking for instances…
+          Searching for instances…
         </p>
       {/if}
       {#if phone.current}{@render gpus()}{/if}

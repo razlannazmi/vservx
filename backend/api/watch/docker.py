@@ -17,8 +17,8 @@ PS_ARGS = "ps -a --no-trunc --format '{{json .}}'"
 
 NEEDS_SUDO_PASSWORD = "Docker on this server needs sudo. Add the sudo password in the server's settings."
 SUDO_PASSWORD_REJECTED = "The sudo password was rejected. Check it in the server's settings."
-SUDO_NEEDS_TTY = "sudo on this server needs a terminal (requiretty), so vservx can't use it."
-DOCKER_MISSING = "Docker isn't installed on this server."
+SUDO_NEEDS_TTY = "sudo on this server needs a terminal (requiretty), so vservx cannot use it."
+DOCKER_MISSING = "Docker is not installed on this server."
 
 # The password goes on stdin (-S) with no prompt (-p ''), never on the command line.
 _SUDO_WITH_PASSWORD = "sudo -S -p '' docker"
@@ -141,7 +141,7 @@ def _first_line(text: str) -> str:
 
 
 def _cant(stderr: str) -> DockerAccess:
-    return DockerAccess(DockerStatus.UNAVAILABLE, None, f"Can't run docker: {_first_line(stderr)}")
+    return DockerAccess(DockerStatus.UNAVAILABLE, None, f"Unable to run docker: {_first_line(stderr)}")
 
 
 async def probe_docker(runner: CommandRunner, sudo_password: str | None) -> tuple[DockerAccess, CommandResult | None]:

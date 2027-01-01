@@ -393,7 +393,7 @@ def _ready_instance(api: TestClient, w: str, sshd: Sshd,
 def test_any_member_can_test(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd,
                              fake_vllm: FakeVLLM, member_headers, outsider_headers: dict[str, str]) -> None:
     _, _, path, _ = _ready_instance(api, w, sshd, fake_vllm)
-    # Not operators only: the path isn't taken for an action's. Actions are off for this server.
+    # Not operators only: the path isn't taken for an action's. Actions are disabled for this server.
     answer = client.post(f"{path}/test", headers=member_headers(WorkspaceRole.VIEWER))
     assert answer.status_code == 200, answer.text
     assert (answer.json()["result"], answer.json()["text"]) == ("working", "OK")

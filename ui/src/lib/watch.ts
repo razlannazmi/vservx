@@ -50,7 +50,7 @@ export const INSTANCE_WORDS: Record<InstanceState, string> = {
   crashed: "Crashed",
   stopped: "Stopped",
   paused: "Paused",
-  unreachable: "Can't reach",
+  unreachable: "Unreachable",
 };
 
 export const INSTANCE_TONE: Record<InstanceState, Tone> = {
@@ -69,7 +69,7 @@ const PROBLEMS: [InstanceState, string][] = [
   ["crashed", "crashed"],
   ["not_responding", "not responding"],
   ["restarting", "restarting"],
-  ["unreachable", "can't reach"],
+  ["unreachable", "unreachable"],
 ];
 
 // After the total, each only when there's at least one. Stopped ones aren't on the card: they need nothing.
@@ -82,7 +82,7 @@ const DOCKER_PROBLEMS: Partial<Record<DockerStatus, string>> = {
   needs_sudo_password: "needs sudo password",
   sudo_password_rejected: "sudo password rejected",
   sudo_needs_tty: "sudo needs a terminal",
-  unavailable: "can't run docker",
+  unavailable: "unable to run docker",
 };
 
 function times(count: number): string {
@@ -141,7 +141,7 @@ export function instanceSince(instance: WatchedInstanceRead, now: Date = new Dat
     case "paused":
       return "paused";
     default:
-      // Ready, not responding, can't reach: the container has been up this long.
+      // Ready, not responding, unreachable: the container has been up this long.
       return started_at ? `up ${elapsed(started_at, now)}` : "up";
   }
 }
@@ -153,9 +153,9 @@ export function instanceReason(instance: WatchedInstanceRead, now: Date = new Da
     case "ready":
       return null;
     case "starting":
-      return "The container is up, but vLLM isn't answering /health yet. Usage appears once it's ready.";
+      return "The container is running, but vLLM is not answering /health yet. Usage appears once it is ready.";
     case "not_responding":
-      return "vLLM was ready, but isn't answering /health now.";
+      return "vLLM was ready, but is not answering /health now.";
     case "unreachable":
       return instance.message;
     case "paused":

@@ -58,7 +58,7 @@
     });
     testing = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't run the test"));
+      toast.error(errorMessage(error, "Unable to run the test"));
       return;
     }
     run = data;
@@ -81,7 +81,7 @@
     });
     accepting = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't accept the new key"));
+      toast.error(errorMessage(error, "Unable to accept the new key"));
       return;
     }
     await test();
@@ -116,15 +116,15 @@
         <span class="size-2 rounded-full bg-status-warn" aria-hidden="true"></span> Host key changed
       </p>
       <p>
-        {changedName} presents a different host key from the one vservx recorded, so vservx won't connect to it until the
-        new key is accepted. Accept it only if you know why it changed, for example after a reinstall.
+        {changedName} presents a different host key from the one vservx recorded, so vservx will not connect to it until
+        the new key is accepted. Accept it only if you know why it changed, for example after a reinstall.
       </p>
       {#if changedHop?.fingerprint}
         <p>It now presents <span class="font-mono break-all">{changedHop.fingerprint}</span></p>
         {#if operator}
           <form class="space-y-3" onsubmit={acceptKey}>
             {#if changedServer?.has_password || changedServer?.has_sudo_password}
-              <p>A saved password only goes to the machine it was saved for, so type it again for {changedName}.</p>
+              <p>A saved password is sent only to the machine it was saved for, so enter it again for {changedName}.</p>
             {/if}
             {#if changedServer?.has_password}
               <div class="max-w-xs space-y-2">
@@ -139,7 +139,7 @@
               </div>
             {/if}
             {#if changedServer?.allow_actions}
-              <p>Actions turn off for {changedName}, because they were allowed on the machine that was there before.</p>
+              <p>Actions will be disabled for {changedName}, because they were allowed on the previous machine.</p>
             {/if}
             {#if forgotten}
               <p>{forgotten}</p>

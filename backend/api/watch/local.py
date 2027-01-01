@@ -54,20 +54,21 @@ def container_hints(root: Path = Path("/")) -> dict[str, str]:
         return {}
     hints = {}
     if not os.environ.get("DOCKER_HOST") and not (root / "var/run/docker.sock").exists():
-        hints["docker"] = "vservx runs in a container and can't reach Docker: start the socket proxy, or set DOCKER_HOST."
+        hints["docker"] = ("vservx runs in a container and cannot reach Docker: start the socket proxy, "
+                           "or set DOCKER_HOST.")
     if not (root / "run/dbus/system_bus_socket").exists() or not (root / "run/systemd/system").exists():
         hints["systemd"] = ("vservx runs in a container without the host's systemd mounts "
-                            "(/run/dbus/system_bus_socket, /run/systemd/system), so systemd services can't be read.")
+                            "(/run/dbus/system_bus_socket, /run/systemd/system), so systemd services cannot be read.")
     try:
         init = (root / "proc/1/comm").read_text().strip()
     except OSError:
         init = ""
     if init not in ("systemd", "init"):
         hints["pid"] = ("vservx runs in a container without the host's PID namespace (pid: host), "
-                        "so GPUs can't be matched to systemd services.")
+                        "so GPUs cannot be matched to systemd services.")
     if not (root / "var/log/journal").exists() and not (root / "run/log/journal").exists():
         hints["journal"] = ("vservx runs in a container without the host's journal mounts (/var/log/journal, "
-                            "/run/log/journal, /etc/machine-id), so systemd services' output can't be read.")
+                            "/run/log/journal, /etc/machine-id), so systemd services' output cannot be read.")
     if shutil.which("nvidia-smi") is None:
         hints["gpus"] = "vservx runs in a container without GPUs: start it with the NVIDIA runtime to see them."
     return hints

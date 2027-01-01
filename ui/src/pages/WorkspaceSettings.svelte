@@ -41,7 +41,7 @@
     const { error } = await api.PATCH("/api/workspaces/{workspace_id}", { params: { path }, body });
     savingIcon = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't change the icon"));
+      toast.error(errorMessage(error, "Unable to change the icon"));
       return;
     }
     await loadWorkspaces();
@@ -60,7 +60,7 @@
     const { error } = await api.PATCH("/api/workspaces/{workspace_id}", { params: { path }, body: { name: name.trim() } });
     renaming = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't rename the workspace"));
+      toast.error(errorMessage(error, "Unable to rename the workspace"));
       return;
     }
     await loadWorkspaces();
@@ -73,7 +73,7 @@
       params: { path },
       body: { user_id: heirMember.user_id },
     });
-    if (error) throw new Error(errorMessage(error, "Couldn't hand the workspace over"));
+    if (error) throw new Error(errorMessage(error, "Unable to transfer the workspace"));
     // Now an operator here, so Settings goes away; the members page shows the new owner.
     await loadWorkspaces();
     navigate(`/workspaces/${workspace.slug}/members`, { replace: true });
@@ -81,7 +81,7 @@
 
   async function remove() {
     const { error } = await api.DELETE("/api/workspaces/{workspace_id}", { params: { path } });
-    if (error) throw new Error(errorMessage(error, "Couldn't delete the workspace"));
+    if (error) throw new Error(errorMessage(error, "Unable to delete the workspace"));
     await leaveMissingWorkspace();
   }
 </script>
@@ -112,13 +112,13 @@
 
     <section class="space-y-4 rounded-xl border bg-card p-5" aria-labelledby="settings-hand-over">
       <div class="space-y-1.5">
-        <h2 id="settings-hand-over" class="font-medium">Hand over</h2>
-        <p class="text-sm text-muted-foreground">Make another member the owner. You stay on as an operator.</p>
+        <h2 id="settings-hand-over" class="font-medium">Transfer ownership</h2>
+        <p class="text-sm text-muted-foreground">Make another member the owner. You become an operator.</p>
       </div>
       {#if candidates.length === 0}
         <!-- Where the picker would be, boxed like other empty states so it doesn't read as more description. -->
         <p class="rounded-lg border border-dashed px-3 py-2.5 text-sm text-muted-foreground">
-          Only a member can become the owner: add someone on the
+          Only a member can become the owner: add the person on the
           <a href={`/workspaces/${workspace.slug}/members`} onclick={followLink} class="text-foreground underline underline-offset-4">Members page</a>
           first.
         </p>
@@ -135,7 +135,7 @@
               {/each}
             </Select.Content>
           </Select.Root>
-          <Button variant="outline" disabled={!heirMember} onclick={() => (confirmHandOver = true)}>Hand over</Button>
+          <Button variant="outline" disabled={!heirMember} onclick={() => (confirmHandOver = true)}>Transfer</Button>
         </div>
       {/if}
     </section>
@@ -145,7 +145,7 @@
         <h2 id="settings-delete" class="font-medium">Delete workspace</h2>
         <p class="text-sm text-muted-foreground">
           Its servers and saved keys are deleted from vservx and every member loses access. The servers themselves
-          aren't touched.
+          are not changed.
         </p>
       </div>
       <Button variant="outline" onclick={() => (confirmDelete = true)}>Delete workspace</Button>
@@ -155,15 +155,15 @@
 
 <ConfirmDialog
   bind:open={confirmHandOver}
-  title={`Hand ${workspace.name} to ${heirMember?.name ?? ""}?`}
-  message="They become its owner and you become an operator. Only they can hand it back."
-  confirmLabel="Hand over"
+  title={`Transfer ${workspace.name} to ${heirMember?.name ?? ""}?`}
+  message="They become its owner and you become an operator. Only they can transfer it back."
+  confirmLabel="Transfer ownership"
   onConfirm={handOver}
 />
 <ConfirmDialog
   bind:open={confirmDelete}
   title={`Delete ${workspace.name}?`}
-  message="Everything in it goes, and this can't be undone."
+  message="All of its contents will be deleted. This cannot be undone."
   confirmLabel="Delete workspace"
   requireText={workspace.name}
   onConfirm={remove}

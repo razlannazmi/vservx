@@ -25,7 +25,7 @@
     const { data, error } = await api.PATCH("/api/auth/me", { body: { name: name.trim() } });
     renaming = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't change your name"));
+      toast.error(errorMessage(error, "Unable to change your name"));
       return;
     }
     session.user = data;
@@ -40,7 +40,7 @@
     });
     changingPassword = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't change your password"));
+      toast.error(errorMessage(error, "Unable to change your password"));
       return;
     }
     // The response brought a new session cookie, so this session carries on.
@@ -70,7 +70,7 @@
     <section class="space-y-4 rounded-xl border bg-card p-5" aria-labelledby="account-password">
       <div class="space-y-1.5">
         <h2 id="account-password" class="font-medium">Password</h2>
-        <p class="text-sm text-muted-foreground">Changing it signs you out everywhere else.</p>
+        <p class="text-sm text-muted-foreground">Changing it signs you out of all other sessions.</p>
       </div>
       <form class="space-y-4" onsubmit={changePassword}>
         <div class="space-y-2">
@@ -98,7 +98,7 @@
       <div class="space-y-1.5">
         <h2 id="account-sessions" class="font-medium">Sessions</h2>
         <p class="text-sm text-muted-foreground">
-          Signs out every browser and stops every API token of yours, this one included. Use it if a
+          Signs out all of your browsers and revokes all of your API tokens, including this session. Use it if a
           device was lost or a token was shared.
         </p>
       </div>
@@ -110,7 +110,7 @@
 <ConfirmDialog
   bind:open={confirmSignOutEverywhere}
   title="Sign out everywhere?"
-  message="Every browser and API token of yours is signed out, including this one. You'll need your email and password to sign in again."
+  message="All of your browsers and API tokens are signed out, including this session. You will need your email and password to sign in again."
   confirmLabel="Sign out everywhere"
   onConfirm={signOutEverywhere}
 />

@@ -92,10 +92,10 @@
         },
       );
       await onacted();
-      return error ? errorMessage(error, `Couldn't ${ACTION_LABELS[action].toLowerCase()} it`) : null;
+      return error ? errorMessage(error, `Unable to ${ACTION_LABELS[action].toLowerCase()} the instance`) : null;
     } catch {
       // No answer: the request may have arrived all the same.
-      return "Couldn't reach vservx. Check the instance's state before trying again.";
+      return "Unable to reach vservx. Check the instance's state before trying again.";
     } finally {
       sending = false;
     }

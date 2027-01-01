@@ -44,7 +44,7 @@
     });
     busy = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't add them"));
+      toast.error(errorMessage(error, "Unable to add the member"));
       return;
     }
     open = false;

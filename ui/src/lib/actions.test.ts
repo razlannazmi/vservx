@@ -38,25 +38,25 @@ test("actionLine says what's running, what ended it, and what failed", () => {
   expect(actionLine(failed, null, now)).not.toBeNull();
 });
 
-test("confirmation names the instance, model, server and what's cut off", () => {
+test("confirmation names the instance, model, server and what's interrupted", () => {
   expect(confirmation("restart", ready, "gpu-7")).toEqual({
     title: "Restart v?",
-    message: "org/M on gpu-7. 12 requests running and 3 waiting will be cut off.",
+    message: "org/M on gpu-7. 12 requests running and 3 waiting will be interrupted.",
     confirmLabel: "Restart",
   });
   expect(confirmation("restart", { ...ready, usage: null }, "gpu-7").message).toBe("org/M on gpu-7.");
   expect(confirmation("stop", { ...ready, usage: null }, "gpu-7").message).toBe(
-    "org/M on gpu-7. It stays stopped until something starts it.",
+    "org/M on gpu-7. It remains stopped until it is started again.",
   );
 });
 
 test("offNotice says who can turn actions on", () => {
-  expect(offNotice("not_allowed", { kind: "ssh" }, true)).toBe("Actions are off for this server.");
+  expect(offNotice("not_allowed", { kind: "ssh" }, true)).toBe("Actions are disabled for this server.");
   expect(offNotice("not_allowed", { kind: "ssh" }, false)).toBe(
-    "Actions are off for this server. The workspace's owner can turn them on.",
+    "Actions are disabled for this server. The workspace's owner can enable them.",
   );
   expect(offNotice("not_allowed", { kind: "this_machine" }, false)).toBe(
-    "Actions are off for this server. An app admin can turn them on.",
+    "Actions are disabled for this server. An app admin can enable them.",
   );
   expect(offNotice("not_connected", { kind: "ssh" }, true)).toBeNull();
   expect(offNotice(null, { kind: "ssh" }, true)).toBeNull();
@@ -65,8 +65,8 @@ test("offNotice says who can turn actions on", () => {
 test("redeployNotes says whether the unit file changed, and what else is read again", () => {
   const check = (unit_changed: boolean | null) => ({ unit_changed }) as RedeployCheckRead;
   expect(redeployNotes("systemd", check(true), true)[0]).toBe("Its unit file changed since systemd loaded it.");
-  expect(redeployNotes("systemd", check(false), true)[0]).toContain("hasn't changed");
-  expect(redeployNotes("systemd", check(null), true)[0]).toContain("doesn't say");
+  expect(redeployNotes("systemd", check(false), true)[0]).toContain("has not changed");
+  expect(redeployNotes("systemd", check(null), true)[0]).toContain("does not report");
   expect(redeployNotes("systemd", check(true), true)[1]).toContain("every unit file on the server");
   expect(redeployNotes("systemd-user", check(true), true)[1]).toContain("every user unit file");
 });
@@ -77,6 +77,6 @@ test("redeployNotes says what else a compose redeploy replaces, and when its log
   expect(redeployNotes("docker", check, true)).toEqual([others]);
   expect(redeployNotes("docker", check, false)).toEqual([others, "Its current logs will be deleted."]);
   expect(redeployNotes("docker", { ...check, others: [] }, true)).toEqual([]);
-  expect(unsetWarning(check)).toContain("gets them blank: HF_TOKEN.");
+  expect(unsetWarning(check)).toContain("empty in the new container: HF_TOKEN.");
   expect(unsetWarning({ ...check, unset: [] })).toBeNull();
 });

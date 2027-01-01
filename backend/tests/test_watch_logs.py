@@ -45,7 +45,7 @@ def test_parse_journal_reads_priority_and_cursor() -> None:
 
 def test_journal_permission_hint() -> None:
     hint = journal_problem("Hint: You are currently not seeing messages from other users and the system.", "ubuntu")
-    assert hint == "Can't read system service logs: add ubuntu to the systemd-journal group"
+    assert hint == "Unable to read system service logs: add ubuntu to the systemd-journal group"
     assert journal_problem("", "ubuntu") is None
 
 

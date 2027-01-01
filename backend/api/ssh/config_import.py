@@ -85,7 +85,7 @@ def _parse_blocks(text: str) -> tuple[list[_Block], list[str], list[str]]:
             continue
         parsed = _LINE.match(line)
         if parsed is None:
-            warnings.append(f"Line {number}: couldn't read {line!r}")
+            warnings.append(f"Line {number}: unable to read {line!r}")
             continue
         keyword, args = parsed.group(1).lower(), _split(parsed.group(2))
         if keyword == "host":
@@ -94,11 +94,11 @@ def _parse_blocks(text: str) -> tuple[list[_Block], list[str], list[str]]:
             aliases += [p for p in args if _is_concrete(p) and p not in aliases]
         elif keyword == "match":
             in_match = True
-            warnings.append(f"Line {number}: Match blocks aren't supported; their options were skipped")
+            warnings.append(f"Line {number}: Match blocks are not supported; their options were skipped")
         elif in_match:
             continue
         elif keyword == "include":
-            warnings.append(f"Line {number}: Include isn't supported; upload the included file's hosts separately")
+            warnings.append(f"Line {number}: Include is not supported; upload the included file's hosts separately")
         elif args:
             blocks[-1].options.append((keyword, args))
     return blocks, aliases, warnings
@@ -126,7 +126,7 @@ def _resolve(alias: str, blocks: list[_Block]) -> ImportedHost:
         if value.isdigit() and 1 <= int(value) <= 65535:
             port = int(value)
         else:
-            warnings.append(f"Port {value!r} isn't a valid port; using 22")
+            warnings.append(f"Port {value!r} is not a valid port; using 22")
     user = first["user"][0] if "user" in first else None
     if user is None:
         warnings.append("No User is set; enter the username before saving")
@@ -135,7 +135,7 @@ def _resolve(alias: str, blocks: list[_Block]) -> ImportedHost:
     if jump.lower() != "none":
         proxy_jump = [_jump_alias(hop) for hop in jump.split(",") if hop]
     if first.get("proxycommand", ["none"])[0].lower() != "none":
-        warnings.append("ProxyCommand isn't supported; add the jump host as a saved server instead")
+        warnings.append("ProxyCommand is not supported; add the jump host as a saved server instead")
     return ImportedHost(alias, host, port, user, identity_files, proxy_jump, warnings)
 
 

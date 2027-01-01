@@ -56,7 +56,7 @@
       params: { path: { ...path, user_id: member.user_id } },
       body: { role: role === "operator" ? "operator" : "viewer" },
     });
-    if (error) toast.error(errorMessage(error, "Couldn't change the role"));
+    if (error) toast.error(errorMessage(error, "Unable to change the role"));
     await load();
   }
 
@@ -70,7 +70,7 @@
     const { error } = await api.DELETE("/api/workspaces/{workspace_id}/members/{user_id}", {
       params: { path: { ...path, user_id: removing.user_id } },
     });
-    if (error) throw new Error(errorMessage(error, "Couldn't remove them"));
+    if (error) throw new Error(errorMessage(error, "Unable to remove the member"));
     await load();
   }
 
@@ -79,7 +79,7 @@
     const { error } = await api.DELETE("/api/workspaces/{workspace_id}/members/{user_id}", {
       params: { path: { ...path, user_id: me } },
     });
-    if (error) throw new Error(errorMessage(error, "Couldn't leave the workspace"));
+    if (error) throw new Error(errorMessage(error, "Unable to leave the workspace"));
     await leaveMissingWorkspace();
   }
 </script>
@@ -89,7 +89,7 @@
     <header class="flex flex-wrap items-end justify-between gap-3">
       <div class="space-y-1.5">
         <h1 class="text-xl font-semibold tracking-tight">Members</h1>
-        <p class="text-sm text-muted-foreground">Who can see {workspace.name}, and what each of them can do.</p>
+        <p class="text-sm text-muted-foreground">The people with access to {workspace.name}, and their roles.</p>
       </div>
       {#if owner}
         <Button onclick={() => (adding = true)}><PlusIcon /> Add member</Button>

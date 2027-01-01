@@ -52,7 +52,7 @@
 
     {#if session.signupOpen}
       <p class="text-center text-sm text-muted-foreground">
-        New here?
+        No account yet?
         <a href="/sign-up" onclick={followLink} class="text-foreground underline underline-offset-4">Create an account</a>
       </p>
     {/if}

@@ -180,7 +180,7 @@ class PostgresStore:
             except Exception as exc:
                 error = describe(exc)
                 if self._error is None:
-                    logger.warning("The history store can't be reached; trying again every %ds: %s",
+                    logger.warning("The history store cannot be reached; retrying every %ds: %s",
                                    int(self._tuning.retry_seconds), error)
                 self._state = StoreState.UNREACHABLE
                 self._error = error
@@ -205,10 +205,10 @@ class PostgresStore:
         if self._state is previous:
             return
         if self._state is StoreState.UPGRADE_REQUIRED:
-            logger.warning("The history store needs an upgrade; history isn't kept until an admin runs "
+            logger.warning("The history store needs an upgrade; history is not kept until an admin runs "
                            "`vservx db upgrade` or uses the upgrade button")
         else:
-            logger.warning("The history store was written by a newer vservx; history isn't kept")
+            logger.warning("The history store was written by a newer version of vservx; history is not kept")
 
     async def _flush(self, batch: Sequence[Queued]) -> None:
         """Write one batch in one transaction, in the order it was queued."""

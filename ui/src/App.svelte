@@ -135,7 +135,7 @@
         {:else}
           <div class="p-4 md:p-6">
             <h1 class="text-xl font-semibold">Page not found</h1>
-            <p class="text-sm text-muted-foreground">There's nothing at this address.</p>
+            <p class="text-sm text-muted-foreground">No page exists at this address.</p>
           </div>
         {/if}
       </div>

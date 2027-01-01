@@ -27,19 +27,19 @@ from api.watch.docker import DockerAccess, ImageDefaults, run_docker
 from api.watch.frameworks import Container
 from api.watch.shell import CommandResult
 
-NOT_COMPOSE = "Only for containers started by docker compose."
-ONE_OFF = "It's a one-off container from docker compose run, which docker compose up doesn't replace."
-NO_FILE = "docker compose remembers its file or folder as something that isn't a file with a full path on the server."
-IMAGE_UNKNOWN = "vservx couldn't read the image's own settings, which it checks before a redeploy."
-IMAGE_LABELS = "Its image says itself where the compose file is, so that can't be trusted."
-RUNS_AS_SERVICE = ("vservx runs on this machine as a systemd service, so restarting vservx could stop a redeploy "
-                   "halfway. Add this machine over SSH to redeploy.")
+NOT_COMPOSE = "Redeploy is only for containers started by docker compose."
+ONE_OFF = "This is a one-off container from docker compose run, which docker compose up does not replace."
+NO_FILE = "docker compose did not record a file with a full path on the server."
+IMAGE_UNKNOWN = "vservx was unable to read the image's own settings, which it checks before a redeploy."
+IMAGE_LABELS = "The image itself sets where the compose file is, so that location cannot be trusted."
+RUNS_AS_SERVICE = ("vservx runs on this machine as a systemd service, so restarting vservx could interrupt a "
+                   "redeploy. Add this machine over SSH to redeploy.")
 
-NO_PLUGIN = ("docker compose isn't available on this server. Redeploy needs the compose plugin, not "
+NO_PLUGIN = ("docker compose is not available on this server. Redeploy requires the compose plugin, not "
              "docker-compose.")
-CANT_CHECK = "vservx couldn't check the compose files again, so nothing was changed."
+CANT_CHECK = "vservx was unable to check the compose files again, so nothing was changed."
 FILES_CHANGED = "The compose files changed since you checked them. Open Redeploy again."
-OLD_ONE_GONE = "The old container is gone. Its settings are in Snapshots."
+OLD_ONE_GONE = "The old container no longer exists. Its settings are in Snapshots."
 
 # What docker compose allows in the names of projects and services.
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -203,14 +203,15 @@ def parse_files(stdout: str, paths: Sequence[str], optional: Collection[str] = (
         walk = walks.get(path, _Walk())
         found = {row.path: row for row in walk.rows}
         if everyone := next((row.path for row in walk.rows if row.mode & 0o002), None):
-            problem = problem or (f"Everyone on the server can change {everyone}, so anyone there could have vservx run "
-                                  f"their own containers. Remove that right (chmod o-w {everyone}) and check again.")
+            problem = problem or (f"Everyone on the server can change {everyone}, so any user there could make vservx "
+                                  "run their own containers. Remove that permission "
+                                  f"(chmod o-w {everyone}) and check again.")
         absent = walk.end == "missing" and path in optional
         if walk.end in ("missing", "unreadable") and not absent:
-            problem = problem or f"vservx can't read {path} on this server, so it can't check who can change it."
+            problem = problem or f"vservx cannot read {path} on this server, so it cannot check who can change it."
         elif (user is None or not (absent or _SHA256.fullmatch(walk.sha256))
               or not found.keys() >= set(_with_folders(walk.real))):
-            problem = problem or f"vservx couldn't check who can change {path}."
+            problem = problem or f"vservx was unable to check who can change {path}."
         elif not absent:
             file = found[walk.real]
             files.append(FileCheck(path, walk.sha256, file.owner, _time(file.changed),
@@ -316,13 +317,14 @@ async def check(host: ActionHost, source: ComposeSource, own_name: str, secrets:
     resolved = await _docker(host, f"{args} --profile '*' config | sha256sum")
     checksum = resolved.stdout.split(" ")[0]
     if not _SHA256.fullmatch(checksum) or checksum == _NOTHING:
-        return ComposeCheck("vservx couldn't read what docker compose makes of the files.", tuple(files))
+        return ComposeCheck("vservx was unable to read the configuration docker compose builds from the files.",
+                            tuple(files))
     # Before it starts a service, compose 2 replaces a changed network under every container that's on it.
     dry_run = await _docker(host, trial_args(source, f"{TRIAL_PREFIX}dry-run", dry_run=True) + _no_input(host.docker))
     if replaced := _NETWORK_REPLACED.search(dry_run.stdout + dry_run.stderr):
         return ComposeCheck(f"The settings of the network {replaced[1]} changed in the compose file. To apply them, "
-                            "compose would cut off every container on it. Run docker compose up for the whole project "
-                            "first, then redeploy here.", tuple(files))
+                            "compose would disconnect every container on it. Run docker compose up for the whole "
+                            "project first, then redeploy here.", tuple(files))
     filters = (f"project={source.project}", f"service={source.service}", "oneoff=False")
     containers = await _docker(host, "ps -a " + " ".join(
         f"--filter label=com.docker.compose.{each}" for each in filters) + " --format '{{.Names}}'")
@@ -398,7 +400,7 @@ async def redeploy(host: ActionHost, source: ComposeSource, target: ActionTarget
     clock = asyncio.get_running_loop().time
     deadline = clock() + limit
     if (problem := await _try_out(host, source, target, limit, settings)) is not None:
-        return Outcome(False, f"A trial container couldn't start, so nothing was changed: {problem}")
+        return Outcome(False, f"A trial container failed to start, so nothing was changed: {problem}")
     if (reason := await turned_off()) is not None:
         return Outcome(False, reason)
     if (refusal := await _refusal(host, source, target, fingerprint, settings)) is not None:

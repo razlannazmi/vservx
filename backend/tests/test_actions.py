@@ -123,7 +123,7 @@ def test_failures_say_what_happened() -> None:
     assert "vllm-key" not in outcome.message and "abc" not in outcome.message
     for reply in (TimeoutError(), CommandResult(-1, "", ""), OSError("gone")):
         outcome, _ = _act(reply)
-        assert not outcome.ok and outcome.unsettled and "may yet finish" in outcome.message
+        assert not outcome.ok and outcome.unsettled and "may still finish" in outcome.message
 
 
 SYSTEMCTL = "LC_ALL=C systemctl --no-ask-password"
@@ -474,7 +474,7 @@ def test_refused_actions(watching: None, api: TestClient, w: str, sshd: Sshd, fa
     assert api.post(f"{path}/start", json=BODY).status_code == 409  # it's running
     for redeploy in (api.get(f"{path}/redeploy"), api.post(f"{path}/redeploy", json=BODY)):
         assert (redeploy.status_code, redeploy.json()["detail"]) == (
-            409, "Only for containers started by docker compose.")
+            409, "Redeploy is only for containers started by docker compose.")
     host.action_delay = 1.0
     assert api.post(f"{path}/restart", json=BODY).status_code == 202
     second = api.post(f"{path}/stop", json=BODY)
@@ -537,7 +537,7 @@ def test_switched_off_before_it_ran(watching: None, client: TestClient, api: Tes
     monkeypatch.setattr(ServerWatch, "look_again", switched_off)
     assert api.post(f"{path}/stop", json=BODY).status_code == 202
     [action] = _done(view)["latest_actions"]
-    assert (action["result"], action["message"]) == ("failed", "Actions are off for this server.")
+    assert (action["result"], action["message"]) == ("failed", "Actions are disabled for this server.")
     assert host.acted == []
 
 

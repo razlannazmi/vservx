@@ -16,7 +16,7 @@
     <header class="space-y-1.5">
       <h1 class="text-xl font-semibold tracking-tight">Activity</h1>
       <p class="text-sm text-muted-foreground">
-        Who changed what in {workspace.name}: members, servers, saved keys and thresholds.
+        Changes made in {workspace.name}: members, servers, saved keys and thresholds.
       </p>
     </header>
     <AuditTrail {read} actions={WORKSPACE_ACTIONS} showWorkspace={false} />

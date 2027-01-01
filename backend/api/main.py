@@ -115,7 +115,7 @@ async def _database_not_ready_handler(request: Request, exc: Exception) -> JSONR
     # "code" lets the UI tell this apart from other 503s and show the upgrade notice.
     assert isinstance(exc, DatabaseNotReady)
     if exc.state is DatabaseState.NEWER_THAN_APP:
-        content = {"detail": "Database is newer than this vservx", "code": "database_newer_than_app"}
+        content = {"detail": "The database is from a newer version of vservx", "code": "database_newer_than_app"}
     else:
         content = {"detail": "Database upgrade required", "code": "database_upgrade_required"}
     return JSONResponse(status_code=503, content=content)
@@ -123,7 +123,7 @@ async def _database_not_ready_handler(request: Request, exc: Exception) -> JSONR
 
 async def _history_required_handler(request: Request, exc: Exception) -> JSONResponse:
     # "code" lets the UI say a history database is needed, rather than show an error.
-    return JSONResponse(status_code=409, content={"detail": "This needs a history database",
+    return JSONResponse(status_code=409, content={"detail": "This requires a history database",
                                                   "code": "history_store_required"})
 
 

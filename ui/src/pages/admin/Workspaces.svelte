@@ -42,7 +42,7 @@
     });
     busy = false;
     if (error) {
-      toast.error(errorMessage(error, "Couldn't change the owner"));
+      toast.error(errorMessage(error, "Unable to change the owner"));
       return;
     }
     dialogOpen = false;
@@ -57,7 +57,7 @@
     <header class="space-y-1.5">
       <h1 class="text-xl font-semibold tracking-tight">Workspaces</h1>
       <p class="text-sm text-muted-foreground">
-        Every workspace in vservx. You see inside only the ones you're a member of.
+        All workspaces in vservx. You can open only those you are a member of.
       </p>
     </header>
 
@@ -123,7 +123,7 @@
       <Dialog.Header>
         <Dialog.Title>Change the owner of {changing?.name}</Dialog.Title>
         <Dialog.Description>
-          Any approved account. They join if they aren't a member, and the current owner stays on as an operator.
+          Any approved account. The new owner is added as a member if needed, and the current owner becomes an operator.
         </Dialog.Description>
       </Dialog.Header>
       <div class="space-y-2">

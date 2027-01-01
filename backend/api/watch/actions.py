@@ -21,9 +21,9 @@ from api.watch.systemd import needs_reload_command, safe_unit
 if TYPE_CHECKING:
     from api.watch.compose import ComposeSource
 
-LOST = "The connection to the server was lost; it may yet finish."
-NO_MESSAGE = "It failed without a message."
-NO_DOCKER = "vservx can't run docker on this server."
+LOST = "The connection to the server was lost. The action may still finish."
+NO_MESSAGE = "The action failed without a message."
+NO_DOCKER = "vservx is unable to run docker on this server."
 SYSTEMD_NEEDS_SUDO = ("This server needs sudo to control system services. Add the sudo password in the server's "
                       "settings, or allow the command in sudoers.")
 
@@ -113,10 +113,10 @@ async def attempt(command: Awaitable[CommandResult], limit: float) -> CommandRes
     try:
         result = await command
     except TimeoutError:
-        return Outcome(False, f"Still running after {limit:g} seconds; it may yet finish.", unsettled=True)
+        return Outcome(False, f"Still running after {limit:g} seconds. The action may still finish.", unsettled=True)
     except asyncssh.ChannelOpenError as exc:
         # The command never started.
-        return Outcome(False, f"Couldn't start the command: {exc.reason}")
+        return Outcome(False, f"Unable to start the command: {exc.reason}")
     except (asyncssh.Error, OSError):
         return Outcome(False, LOST, unsettled=True)
     return Outcome(False, LOST, unsettled=True) if result.exit_status == -1 else result

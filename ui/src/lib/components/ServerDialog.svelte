@@ -55,7 +55,7 @@
   const PASSWORD = "password";
   const NEW_KEY = "new-key";
   const DIRECT = "direct";
-  const RETYPE = "This server's address, user or route changed, so type it again.";
+  const RETYPE = "This server's address, user or route changed, so enter it again.";
   const KIND_WORDS: Record<ServerKind, string> = { ssh: "Over SSH", this_machine: "This machine" };
 
   let kind = $state<ServerKind>("ssh");
@@ -219,7 +219,7 @@
     if (!form?.reportValidity()) return;
     if (!local && !usesKey && !password) {
       // The saved password never comes back to the browser, so it can't be tried from here.
-      toast.error("Type the password to test these settings");
+      toast.error("Enter the password to test these settings");
       return;
     }
     testing = true;
@@ -230,7 +230,7 @@
     });
     testing = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't run the test"));
+      toast.error(errorMessage(error, "Unable to run the test"));
       return;
     }
     result = data;
@@ -251,7 +251,7 @@
         });
     saving = false;
     if (error || !data) {
-      toast.error(errorMessage(error, "Couldn't save the server"));
+      toast.error(errorMessage(error, "Unable to save the server"));
       return;
     }
     open = false;
@@ -272,7 +272,7 @@
     deleting = false;
     if (error) {
       // Refused while other servers jump through this one: the backend says how many.
-      deleteRefusal = errorMessage(error, "Couldn't delete the server");
+      deleteRefusal = errorMessage(error, "Unable to delete the server");
       return;
     }
     confirmingDelete = false;
@@ -286,7 +286,7 @@
     <form bind:this={form} class="space-y-4" onsubmit={save}>
       <Dialog.Header>
         <Dialog.Title>{server ? `Edit ${server.name}` : "Add a server"}</Dialog.Title>
-        <Dialog.Description>{local ? "Watched from the machine vservx runs on, without SSH." : "How vservx reaches it over SSH."}</Dialog.Description>
+        <Dialog.Description>{local ? "Watched from the machine vservx runs on, without SSH." : "How vservx reaches the server over SSH."}</Dialog.Description>
       </Dialog.Header>
 
       {#if isAdmin}
@@ -386,7 +386,7 @@
               class="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
               transition:slide={{ duration: duration(150), easing: easeOut }}
             >
-              Only if Docker needs it, or actions on systemd services do.
+              Required only when Docker, or an action on a systemd service, needs sudo.
             </p>
           {/if}
           <Input
@@ -442,7 +442,7 @@
         <Label for="server-keep-requests" class="flex-col items-start gap-1">
           Keep request lines
           <span class="text-xs font-normal text-muted-foreground">
-            Store vLLM's per-request log lines. Turning it off deletes the ones stored.
+            Store vLLM's per-request log lines. Turning it off deletes the stored lines.
           </span>
         </Label>
         <Switch id="server-keep-requests" bind:checked={() => keepRequests, switchRequests} />
@@ -454,11 +454,11 @@
             Allow actions
             <span class="text-xs font-normal text-muted-foreground">
               {#if actionsReset}
-                Turns off, because this server's address, user or route changed. Turn it on again after saving.
+                Will be disabled, because this server's address, user or route changed. Enable it again after saving.
               {:else}
-                Let operators start, stop, restart, force kill and redeploy this server's instances.
+                Allows operators to start, stop, restart, force kill and redeploy this server's instances.
                 {#if !canAllow && !server.allow_actions}
-                  {kind === "this_machine" ? "An app admin" : "The workspace's owner"} can turn it on.
+                  {kind === "this_machine" ? "An app admin" : "The workspace's owner"} can enable it.
                 {/if}
               {/if}
             </span>
@@ -503,7 +503,7 @@
   bind:open={confirmingRequests}
   title="Keep request lines?"
   message="Request lines can include the prompts your users send. Everyone in this workspace will be able to read them."
-  confirmLabel="Keep them"
+  confirmLabel="Keep request lines"
   onConfirm={async () => {
     keepRequests = true;
   }}
@@ -513,7 +513,7 @@
   bind:open={confirmingActions}
   title="Allow actions?"
   message="Every operator in this workspace will be able to stop, restart and kill the models on this server."
-  confirmLabel="Allow them"
+  confirmLabel="Allow actions"
   onConfirm={async () => {
     allowActions = true;
   }}
@@ -525,7 +525,7 @@
       <AlertDialog.Header>
         <AlertDialog.Title>Delete {server.name}?</AlertDialog.Title>
         <AlertDialog.Description>
-          vservx forgets this server and its stored password. Nothing on the server itself changes.
+          This server and its stored password are deleted from vservx. The server itself is not changed.
         </AlertDialog.Description>
       </AlertDialog.Header>
       {#if deleteRefusal}

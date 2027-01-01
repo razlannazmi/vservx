@@ -338,7 +338,7 @@
       if (data) tested = { run: asked, read: data };
       else toast.error(errorMessage(error, "Unable to test"));
     } catch {
-      if (current()) toast.error("Couldn't reach vservx.");
+      if (current()) toast.error("Unable to reach vservx.");
     } finally {
       if (testing === asked) testing = null;
     }
@@ -388,7 +388,7 @@
       <p class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
         {offNotice}
         {#if onallow}
-          <Button size="xs" variant="outline" onclick={onallow}>Turn them on</Button>
+          <Button size="xs" variant="outline" onclick={onallow}>Enable actions</Button>
         {/if}
       </p>
     {/if}
