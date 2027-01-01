@@ -1,8 +1,10 @@
 """Shared test constants, helpers and fakes. Fixtures live in conftest.py."""
 
 import asyncio
+import contextlib
 import inspect
 import json
+import select
 import shlex
 import threading
 import time
@@ -149,6 +151,8 @@ class FakeSSHD:
         async def start() -> asyncssh.SSHAcceptor:
             return await asyncssh.create_server(
                 lambda: _Server(self), self.host, 0, server_host_keys=[self.host_key], process_factory=self._handle,
+                # "\udce2" in an answer goes out as the byte 0xe2, for output that isn't UTF-8.
+                errors="surrogateescape",
             )
 
         self._acceptor = loop.run(start())
@@ -320,14 +324,34 @@ METRICS_OLD = "\n".join([
 VLLM_API_KEY = "vllm-key"
 MODEL = "meta-llama/Llama-3.1-8B-Instruct"
 
+# Each path that takes a POST: the kind of request, and vLLM's name for it in a refusal.
+POST_KINDS = {
+    "/v1/chat/completions": ("chat", "Chat Completions API"),
+    "/v1/completions": ("completion", "Completions API"),
+    "/v1/embeddings": ("embedding", "Embeddings API"),
+}
+
 
 class FakeVLLM:
     """vLLM's endpoints on 127.0.0.1. /v1/models needs the API key, as with `--api-key`, and the
     token counters grow by 100 on every read of /metrics. Like the servers seen in the field, it
-    keeps the connection open after a complete answer until the client hangs up."""
+    keeps the connection open after a complete answer until the client hangs up.
+
+    A POST is answered as these say:
+    - `takes`: the kind of request the model takes: chat, completion, embedding or nothing.
+    - `text`: the first text of a chat answer, sent `first_after` seconds after the answer began.
+    - `then`: what follows the first text: it ends, stalls (until the client hangs up), breaks (the
+      connection closes) or errors (an error inside the stream).
+    """
 
     def __init__(self) -> None:
         self.version = "0.11.0"
+        self.takes = "chat"
+        self.text = "O"
+        self.first_after = 0.0
+        self.then = "ends"
+        # The path, headers and body of every POST, oldest first.
+        self.posts: list[tuple[str, dict[str, str], dict]] = []
         self._prompt_tokens = 5000
         self._generation_tokens = 1200
         self._lock = threading.Lock()
@@ -351,6 +375,59 @@ class FakeVLLM:
                     self.wfile.write(encoded)
                 self.wfile.flush()
                 self.rfile.read(1)  # returns once the client closes its end
+
+            def do_POST(self) -> None:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.posts.append((self.path, dict(self.headers.items()), body))
+                kind, api = POST_KINDS[self.path]
+                # The client may hang up at any moment.
+                with contextlib.suppress(ConnectionError):
+                    if self.headers.get("Authorization") != f"Bearer {VLLM_API_KEY}":
+                        self._whole(401, {"error": "Unauthorized"})
+                    elif kind != fake.takes:
+                        self._whole(400, {"object": "error", "message": f"The model does not support {api}",
+                                          "code": 400})
+                    elif kind == "embedding":
+                        self._whole(200, {"data": [{"embedding": [0.1, 0.2]}]})
+                    else:
+                        self._stream(kind)
+
+            def _whole(self, status: int, answer: dict) -> None:
+                encoded = json.dumps(answer).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(encoded)))
+                self.end_headers()
+                self.wfile.write(encoded)
+                self.rfile.read(1)
+
+            def _stream(self, kind: str) -> None:
+                def choice(text: str, finish: str | None = None, **delta: str) -> dict:
+                    written = {"delta": {**delta, "content": text}} if kind == "chat" else {"text": text}
+                    return {"choices": [written | {"index": 0, "finish_reason": finish}]}
+
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if kind == "chat":
+                    self._event(choice("", role="assistant"))
+                if select.select([self.connection], [], [], fake.first_after)[0]:
+                    return  # the client hung up
+                first, second = (fake.text, "K") if kind == "chat" else (" Par", "is")
+                self._event(choice(first))
+                if fake.then == "breaks":
+                    return
+                if fake.then == "ends":
+                    self._event(choice(second, "stop"))
+                elif fake.then == "errors":
+                    self._event({"error": {"message": "engine died"}})
+                if fake.then != "stalls":
+                    self._event("[DONE]")
+                    self.wfile.write(b"0\r\n\r\n")
+                self.rfile.read(1)
+
+            def _event(self, data: dict | str) -> None:
+                line = f"data: {data if isinstance(data, str) else json.dumps(data)}\n\n".encode()
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(line), line))
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

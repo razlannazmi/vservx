@@ -1,9 +1,12 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { fly } from "svelte/transition";
+  import { toast } from "svelte-sonner";
   import {
     api,
+    errorMessage,
     type ActionRead,
+    type InstanceTestRead,
     type ThresholdMetric,
     type ThresholdRead,
     type UsagePointRead,
@@ -15,11 +18,13 @@
   import PanelGrid from "$lib/components/charts/PanelGrid.svelte";
   import InstanceActions from "$lib/components/InstanceActions.svelte";
   import InstanceLogs from "$lib/components/InstanceLogs.svelte";
+  import InstanceTestResult from "$lib/components/InstanceTestResult.svelte";
   import StatPanel from "$lib/components/charts/StatPanel.svelte";
   import ThresholdDialog from "$lib/components/charts/ThresholdDialog.svelte";
   import TimeSeriesPanel from "$lib/components/charts/TimeSeriesPanel.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { degradedNotice, history, isoTime, LONG_RANGE_POLL_MS, markerLabel, reachesBack } from "$lib/history.svelte";
+  import { testRun } from "$lib/instance-test";
   import { MARKER_WINDOW_MS } from "$lib/logs";
   import { every } from "$lib/poll";
   import { loadThresholds } from "$lib/thresholds";
@@ -46,6 +51,8 @@
   // - `view` picks Charts or Logs; Logs is there whatever the instance's state, a crash's lines most of all.
   // - `action` is its running or latest action. Operators get the buttons, or `offNotice` where there are none;
   //   `onallow`, given to whoever may turn actions on, opens the server's settings.
+  // - Everyone can test a ready instance. The result shows until the next test, and only while the instance
+  //   stays ready and in the run that was tested.
   let {
     workspaceId,
     serverId,
@@ -161,6 +168,17 @@
     ];
   });
 
+  const run = $derived(testRun(instance));
+  const acting = $derived(action?.result === "running");
+  // The run being tested, and the latest result with the run it's about.
+  let testing = $state<string | null>(null);
+  let tested = $state.raw<{ run: string; read: InstanceTestRead } | null>(null);
+
+  // An old result never stands next to a new state.
+  $effect(() => {
+    if (instance.state !== "ready" || acting) tested = null;
+  });
+
   // The selection whose thresholds are loaded or on their way; null means ask again.
   let limitsFor: string | null = null;
 
@@ -172,6 +190,7 @@
       longPoints = [];
       markers = [];
       degraded = false;
+      tested = null;
       void loadHistory(selected);
       thresholds = [];
       limitsFor = null;
@@ -299,6 +318,32 @@
     else limitsFor = null;
   }
 
+  async function runTest() {
+    const asked = run;
+    testing = asked;
+    tested = null;
+    // The instance may have restarted, or another may be on screen, by the time the answer is here.
+    const current = () => asked === run && instance.state === "ready" && !acting;
+    try {
+      const { data, error } = await api.POST(
+        "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/test",
+        {
+          params: {
+            path: { workspace_id: workspaceId, server_id: serverId, name: instance.name },
+            query: { source: instance.source },
+          },
+        },
+      );
+      if (!current()) return;
+      if (data) tested = { run: asked, read: data };
+      else toast.error(errorMessage(error, "Unable to test"));
+    } catch {
+      if (current()) toast.error("Couldn't reach vservx.");
+    } finally {
+      if (testing === asked) testing = null;
+    }
+  }
+
   // A marker's moment, in Logs.
   function openLogs(at: number) {
     dashboard.span = { from: at - MARKER_WINDOW_MS, to: at + MARKER_WINDOW_MS, by: "zoom" };
@@ -322,19 +367,22 @@
         <span class="font-medium">{INSTANCE_WORDS[instance.state]}</span>
         <span class="text-muted-foreground">· {instanceSince(instance)}</span>
       </p>
-      {#if operator}
-        <InstanceActions
-          {workspaceId}
-          {serverId}
-          {serverName}
-          {instance}
-          running={action?.result === "running"}
-          {onacted}
-        />
-      {/if}
+      <div class="flex flex-wrap items-center gap-2">
+        {#if instance.state === "ready"}
+          <Button size="sm" variant="outline" disabled={testing === run || acting} onclick={runTest}>
+            {testing === run ? "Testing…" : "Test"}
+          </Button>
+        {/if}
+        {#if operator}
+          <InstanceActions {workspaceId} {serverId} {serverName} {instance} running={acting} {onacted} />
+        {/if}
+      </div>
     </div>
     {#if action}
       <ActionNotice {action} {instance} />
+    {/if}
+    {#if tested?.run === run}
+      <InstanceTestResult read={tested.read} />
     {/if}
     {#if operator && offNotice}
       <p class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

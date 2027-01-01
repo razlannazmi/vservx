@@ -17,7 +17,7 @@ export const ROLE_NAMES: Record<WorkspaceRole, string> = { viewer: "Viewer", ope
 /** What each role covers, for the table on the Members page. Matches the checks the API makes. */
 export const ROLE_COVERAGE: { label: string; roles: WorkspaceRole[] }[] = [
   { label: "See servers, keys and members", roles: ["viewer", "operator", "owner"] },
-  { label: "Test connections", roles: ["viewer", "operator", "owner"] },
+  { label: "Test connections and instances", roles: ["viewer", "operator", "owner"] },
   { label: "Add, edit and delete servers", roles: ["operator", "owner"] },
   { label: "Add, replace and delete saved keys", roles: ["operator", "owner"] },
   { label: "Accept a changed host key", roles: ["operator", "owner"] },
@@ -33,7 +33,7 @@ export const ROLE_COVERAGE: { label: string; roles: WorkspaceRole[] }[] = [
 ];
 
 export const ROLE_HELP: Record<WorkspaceRole, string> = {
-  viewer: "Sees the servers, keys and members, and tests connections.",
+  viewer: "Sees the servers, keys and members, and tests connections and instances.",
   operator: "Also adds, edits and deletes servers and keys, and accepts changed host keys.",
   owner: "Also manages members, and renames, hands over or deletes the workspace.",
 };

@@ -259,6 +259,17 @@ export function formatNumber(value: number | null | undefined, digits = 0): stri
   return value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
+/** "12 requests running and 3 waiting"; null when there are none, or no reading says. */
+export function requestCounts(usage: { running: number | null; waiting: number | null } | null): string | null {
+  const running = usage?.running ?? 0;
+  const waiting = usage?.waiting ?? 0;
+  const requests = (count: number) => `${formatNumber(count)} ${count === 1 ? "request" : "requests"}`;
+  if (running > 0 && waiting > 0) return `${requests(running)} running and ${formatNumber(waiting)} waiting`;
+  if (running > 0) return `${requests(running)} running`;
+  if (waiting > 0) return `${requests(waiting)} waiting`;
+  return null;
+}
+
 /** "0.42 s". */
 export function formatSeconds(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : `${value.toFixed(2)} s`;

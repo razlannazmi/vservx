@@ -18,6 +18,40 @@ An instance's panels and the server's GPU history work two ways.
 
 **With one,** the range picker reaches back as far as the store keeps one-minute averages, 90 days by default. An instance's state changes show as dashed markers on its panels. Ranges past the in-memory window are read from the store, at a coarser step the longer they are. While the store can't answer, the charts show the in-memory window with a notice.
 
+## Testing an instance
+
+Ready means vLLM's `/health` answered. A stuck model can still pass that. **Test**, on a ready instance's page, sends the model one tiny request and shows whether it answered and how fast.
+
+vservx tries these in order, and stops at the first one the model takes:
+
+| | Path | Prompt |
+|---|---|---|
+| Chat | `/v1/chat/completions` | `vservx test: reply with the word OK.` |
+| Completion | `/v1/completions` | `vservx test: the capital of France is` |
+| Embedding | `/v1/embeddings` | `vservx test: reply with the word OK.` |
+
+The model may write 16 tokens (`VSERVX_INSTANCE_TEST_MAX_TOKENS`), and has 30 seconds for all tries together (`VSERVX_INSTANCE_TEST_TIMEOUT_SECONDS`). After that vservx hangs up.
+
+| Result | What it means |
+|---|---|
+| **Working** | It answered. The page shows the time to the first token, the total time and the answer. What the answer says isn't judged. |
+| **Slow** | It began to answer, and didn't finish in time |
+| **No answer**, busy | Nothing came, but the instance produced tokens for other requests meanwhile, such as long answers |
+| **No answer**, may be stuck | Nothing came, and the instance produced nothing for anyone. A very long prompt looks the same until vLLM has read all of it, so test again in a minute |
+| **Not working** | vLLM answered with an error, closed its port, or dropped the connection. The title says which, with the status code: `Not working: HTTP 503 Service Unavailable` |
+| **Unable to test** | Says nothing about the model: vLLM wants an API key vservx doesn't know, the model takes none of the three requests (a reranker, for example), or vservx lost its connection to the server |
+
+When no answer came, the page also says how far the request got: vLLM accepted it, or never confirmed that it got it. An embedding request can't tell.
+
+Good to know:
+
+- Every member can test, viewers too. It changes nothing on the server, so it doesn't need **Allow actions**.
+- Nothing is sent until someone presses Test. One test runs per instance at a time, and whoever presses Test meanwhile gets its result.
+- The result isn't stored. The request counts in the instance's charts like any other.
+- When the server allows no SSH port forwarding, the page shows only the total time.
+
+**Recognising a test.** In vLLM's request log or traces, look for a prompt that starts with `vservx test:`. From vLLM 0.7.0 on, the request ID also holds `vservx-test-` and eight characters, as in `chatcmpl-vservx-test-1a2b3c4d`. vservx calls vLLM directly, so a tool such as Langfuse shows the test only when vLLM itself sends it traces, and not when a gateway in front of vLLM does.
+
 ## Logs
 
 An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `journalctl` for a systemd service.

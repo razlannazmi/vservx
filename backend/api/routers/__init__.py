@@ -33,6 +33,7 @@ protected.include_router(admin.router)
 protected.include_router(workspaces.router)
 protected.include_router(servers.router)
 protected.include_router(ssh_keys.router)
+# Before the actions, whose /{action} would take an instance's /test, and let only operators in.
 protected.include_router(watch.router)
 protected.include_router(actions.router)
 protected.include_router(thresholds.router)

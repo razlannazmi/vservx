@@ -1,5 +1,5 @@
 """Watching the machine vservx runs on, without SSH: what keeps it from being watched, and a runner with
-the same two operations as the SSH Shell."""
+the same operations as the SSH Shell."""
 
 import asyncio
 import contextlib
@@ -11,7 +11,15 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from api.watch.frameworks import HttpResponse
-from api.watch.shell import HTTP_TIMEOUT, CommandResult, PortClosed, exchange, timeout_message
+from api.watch.shell import (
+    HTTP_TIMEOUT,
+    CommandResult,
+    PortClosed,
+    PostAnswer,
+    exchange,
+    timed_post,
+    timeout_message,
+)
 
 UNAVAILABLE = "This machine is only available when vservx runs on Linux."
 
@@ -70,7 +78,7 @@ REAP_TIMEOUT = 1.0
 
 
 class LocalShell:
-    """Runs commands through /bin/sh and reads ports on this machine, with the same two operations as Shell."""
+    """Runs commands through /bin/sh and talks HTTP to ports on this machine, with the same operations as Shell."""
 
     def __init__(self, timeout: float) -> None:
         self._timeout = timeout
@@ -115,3 +123,13 @@ class LocalShell:
             raise TimeoutError(timeout_message(host, port, path, received)) from None
         except OSError as exc:
             raise PortClosed(str(exc)) from None
+
+    async def http_post(self, host: str, port: int, path: str, headers: Mapping[str, str], body: str,
+                        timeout: float) -> PostAnswer:
+        try:
+            return await timed_post(lambda: asyncio.open_connection(host, port), host, port, path, headers, body, timeout)
+        except OSError as exc:
+            raise PortClosed(str(exc)) from None
+
+    async def alive(self) -> bool:
+        return True

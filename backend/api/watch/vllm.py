@@ -6,9 +6,20 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import Any
 
-from api.watch.frameworks import Container, Get, InstanceInfo, InstanceSpec, MetricSample
+from api.enums import InstanceTestKind
+from api.watch.frameworks import Answer, Container, Get, InstanceInfo, InstanceSpec, MetricSample, Question
 
 DEFAULT_PORT = 8000
+# A test's prompts. They name vservx, so whoever reads vLLM's logs or traces knows where the request came from.
+TEST_MESSAGE = "vservx test: reply with the word OK."
+TEST_COMPLETION = "vservx test: the capital of France is"
+# How vLLM says a model doesn't take a kind of request. It differs between versions, and so does what's missing:
+# a chat template, the kind of request, or the path.
+_REFUSED = frozenset({400, 404, 405, 422, 501})
+_REFUSAL = "does not support"
+# A missing or wrong API key.
+_NO_ACCESS = frozenset({401, 403})
+UNNAMED_ERROR = "vLLM did not give a reason."
 
 
 def _words(command: list[str]) -> list[str]:
@@ -53,6 +64,55 @@ def _from_json(body: str, pick: Callable[[Any], Any]) -> Any:
         return pick(json.loads(body))
     except (ValueError, KeyError, IndexError, TypeError):
         return None
+
+
+def _dict(found: object) -> dict[str, Any]:
+    return found if isinstance(found, dict) else {}
+
+
+def _text(found: object) -> str:
+    return found if isinstance(found, str) else ""
+
+
+def _error_message(body: dict[str, Any]) -> str | None:
+    """An error's message, in vLLM's shapes ({"message": …}, {"error": {"message": …}}, {"error": …}) or FastAPI's
+    ({"detail": …}). None for anything else."""
+    error = body.get("error")
+    messages = (_dict(error).get("message"), error, body.get("message"), body.get("detail"))
+    return next((message.strip() for message in messages if isinstance(message, str) and message.strip()), None)
+
+
+def _error_code(body: dict[str, Any]) -> int | None:
+    """An error's status code, next to its message in any of vLLM's shapes."""
+    codes = (_dict(body.get("error")).get("code"), body.get("code"))
+    return next((code for code in codes if isinstance(code, int)), None)
+
+
+def _read_stream(kind: InstanceTestKind, body: str) -> Answer:
+    """A chat or completion answer, sent as `data:` lines that hold a piece of it each."""
+    text, thinking, finished, error, code = "", "", False, None, None
+    # Not splitlines(): it also splits at characters that JSON may hold as they are.
+    for line in body.split("\n"):
+        if not line.startswith("data:"):
+            continue
+        data = line.removeprefix("data:").strip()
+        if data == "[DONE]":
+            finished = True
+            continue
+        # A line that was cut isn't whole JSON, and says nothing.
+        piece = _dict(_from_json(data, lambda found: found))
+        if piece.get("error") and error is None:
+            error, code = _error_message(piece) or UNNAMED_ERROR, _error_code(piece)
+        choice = _dict(_from_json(data, lambda found: found["choices"][0]))
+        if kind is InstanceTestKind.CHAT:
+            delta = _dict(choice.get("delta"))
+            text += _text(delta.get("content"))
+            # Newer versions call it reasoning, older ones reasoning_content.
+            thinking += _text(delta.get("reasoning")) or _text(delta.get("reasoning_content"))
+        else:
+            text += _text(choice.get("text"))
+        finished = finished or choice.get("finish_reason") is not None
+    return Answer(text or thinking, thinking=bool(thinking and not text), finished=finished, error=error, code=code)
 
 
 def _metric_values(text: str) -> dict[str, list[float]]:
@@ -128,3 +188,25 @@ class VLLM:
             ttft_sum=total("vllm:time_to_first_token_seconds_sum"),
             ttft_count=total("vllm:time_to_first_token_seconds_count"),
         )
+
+    def questions(self, model: str | None, max_tokens: int) -> tuple[Question, ...]:
+        named = {"model": model} if model else {}
+        # Streamed, so the first token can be timed.
+        written = {**named, "max_tokens": max_tokens, "temperature": 0, "stream": True}
+        return (
+            Question(InstanceTestKind.CHAT, "/v1/chat/completions",
+                     {**written, "messages": [{"role": "user", "content": TEST_MESSAGE}]}),
+            Question(InstanceTestKind.COMPLETION, "/v1/completions", {**written, "prompt": TEST_COMPLETION}),
+            Question(InstanceTestKind.EMBEDDING, "/v1/embeddings", {**named, "input": TEST_MESSAGE}),
+        )
+
+    def read_answer(self, kind: InstanceTestKind, status: int, body: str) -> Answer:
+        whole = _dict(_from_json(body, lambda found: found))
+        if status != 200:
+            message = _error_message(whole) or UNNAMED_ERROR
+            refused = status in _REFUSED or (_REFUSAL in message and status not in _NO_ACCESS)
+            return Answer(refused=refused, error=message)
+        if kind is not InstanceTestKind.EMBEDDING:
+            return _read_stream(kind, body)
+        vector = _from_json(body, lambda found: found["data"][0]["embedding"])
+        return Answer(finished=isinstance(vector, list), error=_error_message(whole), code=_error_code(whole))

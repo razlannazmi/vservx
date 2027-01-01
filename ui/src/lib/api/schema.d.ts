@@ -763,6 +763,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Instance
+         * @description Send the instance's model one tiny request, and answer once it did or its time is up.
+         *
+         *     - 404 for an instance vservx doesn't see on the server.
+         *     - 409 when it can't be tested now; `detail` says why.
+         */
+        post: operations["test_instance_api_workspaces__workspace_id__servers__server_id__instances__name__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/servers/{server_id}/refresh": {
         parameters: {
             query?: never;
@@ -1462,6 +1485,50 @@ export interface components {
          * @enum {string}
          */
         InstanceState: "ready" | "starting" | "not_responding" | "restarting" | "crashed" | "stopped" | "paused" | "unreachable";
+        /**
+         * InstanceTestKind
+         * @description The kind of request a test sent.
+         * @enum {string}
+         */
+        InstanceTestKind: "chat" | "completion" | "embedding";
+        /** InstanceTestRead */
+        InstanceTestRead: {
+            result: components["schemas"]["InstanceTestResult"];
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            kind: components["schemas"]["InstanceTestKind"] | null;
+            /** First Token Seconds */
+            first_token_seconds: number | null;
+            /** Seconds */
+            seconds: number | null;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Thinking
+             * @default false
+             */
+            thinking: boolean;
+            /** Problem */
+            problem: string | null;
+            /** Message */
+            message: string | null;
+            /** Running */
+            running: number | null;
+            /** Waiting */
+            waiting: number | null;
+        };
+        /**
+         * InstanceTestResult
+         * @description What a test says about an instance.
+         * @enum {string}
+         */
+        InstanceTestResult: "working" | "slow" | "busy" | "stuck" | "no_answer" | "not_working" | "not_tested";
         /** InstanceThresholdsRead */
         InstanceThresholdsRead: {
             /** Thresholds */
@@ -3910,6 +3977,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LogPageRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_instance_api_workspaces__workspace_id__servers__server_id__instances__name__test_post: {
+        parameters: {
+            query?: {
+                source?: components["schemas"]["InstanceSource"];
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceTestRead"];
                 };
             };
             /** @description Validation Error */

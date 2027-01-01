@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     history_max_points: PositiveInt = 2000
     # Most servers doing SSH work at the same moment.
     watch_concurrency: int = 8
+    # Testing an instance, when someone presses Test:
+    # - seconds the model has to answer
+    # - the most tokens it may write
+    instance_test_timeout_seconds: PositiveFloat = 30.0
+    instance_test_max_tokens: PositiveInt = 16
     # Instance actions (start, stop, restart, force kill, redeploy):
     # - false keeps vservx read-only everywhere, whatever each server's Allow actions switch says
     # - the longest a start, stop, restart or force kill may take

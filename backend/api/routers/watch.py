@@ -1,4 +1,4 @@
-"""What vservx sees on a workspace's servers. Answered from memory: only Refresh reaches a server."""
+"""What vservx sees on a workspace's servers. Answered from memory: only Refresh and Test reach a server."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -24,10 +24,11 @@ from api.schemas.history import (
     LogPageRead,
     StateChangeRead,
 )
+from api.schemas.instance_test import InstanceTestRead
 from api.schemas.watch import InstanceHistoryRead, ServerWatchRead, WatchSummaryRead
 from api.service.actions import ActionRunner
 from api.service.servers import can_see_this_machine
-from api.watch.server import usage_read
+from api.watch.server import NotTestable, usage_read
 from api.watch.watcher import Watcher
 
 router = APIRouter(prefix="/workspaces/{workspace_id}", tags=["watch"], dependencies=[Depends(workspace_access)])
@@ -236,6 +237,28 @@ async def list_instance_logs(server_id: int, name: str, access: WorkspaceAccessD
     lines = await watcher.tail_logs(server_id, source, name, tail)
     return LogPageRead(stored=False, lines=[_log_line(line) for line in reversed(lines) if _shown(line, level, q)],
                        next_before=None)
+
+
+# Open to every member: it changes nothing on the server, and an instance is asked once at a time.
+@router.post("/servers/{server_id}/instances/{name}/test", response_model=InstanceTestRead)
+async def test_instance(server_id: int, name: str, access: WorkspaceAccessDep, session: SessionDep,
+                        user: CurrentUserDep, watcher: WatcherDep,
+                        source: InstanceSource = InstanceSource.DOCKER) -> InstanceTestRead:
+    """Send the instance's model one tiny request, and answer once it did or its time is up.
+
+    - 404 for an instance vservx doesn't see on the server.
+    - 409 when it can't be tested now; `detail` says why.
+    """
+    await visible_server(session, access, user, server_id)
+    # A test can take half a minute: give the database connection back first.
+    await session.close()
+    try:
+        read = await watcher.test_instance(server_id, source, name)
+    except NotTestable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+    if read is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instance not found")
+    return read
 
 
 # Open to every member: it only reads, and it's limited to once every few seconds per server.
