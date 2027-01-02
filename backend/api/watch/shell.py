@@ -33,6 +33,13 @@ class CommandResult:
     stderr: str
 
 
+def answered(result: CommandResult) -> CommandResult:
+    """The result, when the command ended by itself. The connection is taken as lost when it didn't."""
+    if result.exit_status == -1:
+        raise ConnectionError("The connection to the server was lost")
+    return result
+
+
 @dataclass(frozen=True)
 class PostAnswer:
     """What arrived of a POST's answer, whole or not."""

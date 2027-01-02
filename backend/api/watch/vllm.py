@@ -1,13 +1,27 @@
 """vLLM: how its containers look, where it listens, and what its endpoints say."""
 
 import json
+import math
+import re
 import shlex
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from api.enums import InstanceTestKind
-from api.watch.frameworks import Answer, Container, Get, InstanceInfo, InstanceSpec, MetricSample, Question
+from api.watch.frameworks import (
+    Answer,
+    Cause,
+    Container,
+    Get,
+    InstanceInfo,
+    InstanceSpec,
+    MetricSample,
+    Planned,
+    Question,
+    StartNeeds,
+)
+from api.watch.vllm_causes import find_cause
 
 DEFAULT_PORT = 8000
 # A test's prompts. They name vservx, so whoever reads vLLM's logs or traces knows where the request came from.
@@ -21,22 +35,57 @@ _REFUSAL = "does not support"
 _NO_ACCESS = frozenset({401, 403})
 UNNAMED_ERROR = "vLLM did not give a reason."
 
+# Short options the checks before a start read.
+_LONG_NAMES = {"-tp": "--tensor-parallel-size", "-pp": "--pipeline-parallel-size", "-dp": "--data-parallel-size",
+               "-dpn": "--data-parallel-rank", "-dpr": "--data-parallel-start-rank", "-dpa": "--data-parallel-address"}
+_GPU_COUNTS = ("--tensor-parallel-size", "--pipeline-parallel-size", "--data-parallel-size")
+_MEMORY_SHARE = "--gpu-memory-utilization"
+# With one of these, vLLM runs on GPUs of other servers too.
+_ACROSS_SERVERS = ("--data-parallel-address", "--data-parallel-start-rank", "--data-parallel-rank")
+# From this version, vLLM takes the memory that is free, unless one of these options is given.
+_TAKES_FREE_MEMORY = (0, 34)
+_TAKES_ITS_SHARE = ("--kv-cache-memory-bytes", "--num-gpu-blocks-override", "--no-enable-extensible-kv-cache")
+# The share of a GPU's memory that vLLM takes when it isn't told: from this version, and before it.
+_SHARE_CHANGED, _SHARE, _OLD_SHARE = (0, 20), 0.92, 0.9
+# A released version. One built without vLLM's tags calls itself 0.1.dev…, which says nothing.
+_VERSION = re.compile(r"v?(\d+)\.(\d+)\.\d")
+# vLLM's own image, and its tag.
+_IMAGE = re.compile(r"(?:.*/)?vllm/vllm-openai(?::([^@]+))?(?:@.*)?")
+# What Hugging Face takes as a model's name.
+_HUB_NAME = re.compile(r"\w[\w.-]*(?:/\w[\w.-]*)?")
+
+NO_OPTIONS = "The options of vLLM are not on the command line."
+OPTIONS_IN_FILE = "Some options of vLLM are in a file (--config)."
+SEVERAL_SERVERS = "The instance runs across several servers."
+ON_RAY = "The instance runs on Ray, which can use GPUs of other servers."
+NO_MODEL = "The model is not on the command line."
+OTHER_MODELS = "vservx checks models from Hugging Face and local folders only."
+
 
 def _words(command: list[str]) -> list[str]:
     """The command as separate words, also when a shell runs it as one string (sh -c "vllm serve ...")."""
     words: list[str] = []
     for part in command:
-        words.extend(shlex.split(part) if " " in part and "vllm" in part else [part])
+        if " " not in part or "vllm" not in part:
+            words.append(part)
+            continue
+        try:
+            words += shlex.split(part)
+        except ValueError:  # a quote that never closes
+            words += part.split()
     return words
 
 
 def _flags(words: list[str]) -> dict[str, str]:
-    """`--name value` and `--name=value` flags. The last one wins, as with argparse."""
+    """`--name value` and `--name=value` flags. The last one wins, as with argparse. Names are as vLLM writes them:
+    it reads --max_model_len as --max-model-len, and some have a short form."""
     flags: dict[str, str] = {}
     for i, word in enumerate(words):
-        if not word.startswith("--"):
-            continue
         name, sep, value = word.partition("=")
+        name = _LONG_NAMES.get(name, name)
+        if not name.startswith("--"):
+            continue
+        name = name.replace("_", "-")
         if not sep:
             following = words[i + 1] if i + 1 < len(words) else ""
             value = "" if following.startswith("-") else following
@@ -57,6 +106,39 @@ def _int(text: object) -> int | None:
         return int(text)  # type: ignore[call-overload]
     except (TypeError, ValueError):
         return None
+
+
+def _starts_vllm(words: list[str]) -> bool:
+    """Whether vLLM itself is on the command line, and not only a script that starts it."""
+    names = [word.rsplit("/", 1)[-1] for word in words]
+    return ("vllm" in names and "serve" in names[names.index("vllm"):]
+            or any(word.startswith("vllm.entrypoints") for word in words))
+
+
+def _version(version: str | None, image: str) -> tuple[int, int] | None:
+    """The version given, or else the tag of vLLM's own image."""
+    own = _IMAGE.fullmatch(image)
+    found = _VERSION.match(version or (own and own[1]) or "")
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def image_entrypoint(image: str) -> tuple[str, ...]:
+    """What vLLM's own image runs; nothing for any other image."""
+    return ("vllm", "serve") if _IMAGE.fullmatch(image) else ()
+
+
+def _memory_share(flags: Mapping[str, str], version: tuple[int, int] | None) -> float | None:
+    """The share of a GPU's memory that has to be free; None when vLLM takes what is. A ValueError when the option
+    can't be read."""
+    if version is None or (version >= _TAKES_FREE_MEMORY and not any(name in flags for name in _TAKES_ITS_SHARE)):
+        return None
+    if _MEMORY_SHARE in flags:
+        return float(flags[_MEMORY_SHARE])
+    return _SHARE if version >= _SHARE_CHANGED else _OLD_SHARE
+
+
+def _true(value: str | None) -> bool:
+    return (value or "").lower() in ("1", "true")
 
 
 def _from_json(body: str, pick: Callable[[Any], Any]) -> Any:
@@ -153,6 +235,56 @@ class VLLM:
             api_key=flags.get("--api-key") or container.env.get("VLLM_API_KEY"),
             host=flags.get("--host") or None,
         )
+
+    def needs(self, planned: Planned, version: str | None) -> StartNeeds:
+        words = _words(list(planned.command))
+        flags = _flags(words)
+        readable, in_file = _starts_vllm(words), "--config" in flags
+        port = _int(flags["--port"]) if "--port" in flags else None if in_file else DEFAULT_PORT
+        counts = [_int(flags.get(name, 1)) for name in _GPU_COUNTS]
+        try:
+            share, share_unknown = _memory_share(flags, _version(version, planned.image)), False
+        except ValueError:
+            share, share_unknown = None, True
+        model = flags.get("--model") or _served_model(words)
+
+        gpu_unknown = None
+        if not readable or None in counts or share_unknown:
+            gpu_unknown = NO_OPTIONS
+        elif in_file and not all(name in flags for name in (*_GPU_COUNTS, _MEMORY_SHARE)):
+            gpu_unknown = OPTIONS_IN_FILE
+        elif (_int(flags.get("--nnodes")) or 1) > 1 or any(name in flags for name in _ACROSS_SERVERS):
+            gpu_unknown = SEVERAL_SERVERS
+        elif flags.get("--distributed-executor-backend") == "ray":
+            gpu_unknown = ON_RAY
+
+        model_unknown = None
+        if not readable:
+            model_unknown = NO_OPTIONS
+        elif model is None:
+            model_unknown = OPTIONS_IN_FILE if in_file else NO_MODEL
+        elif not model.startswith("/"):
+            # A folder says it all. A name is looked up with options that the file may hold.
+            if in_file:
+                model_unknown = OPTIONS_IN_FILE
+            elif _true(planned.env.get("VLLM_USE_MODELSCOPE")) or not _HUB_NAME.fullmatch(model):
+                model_unknown = OTHER_MODELS
+
+        return StartNeeds(
+            port=port if readable else None,
+            port_unknown=OPTIONS_IN_FILE if readable and in_file and "--port" not in flags else NO_OPTIONS,
+            host=flags.get("--host") or None,
+            gpu_count=math.prod(count or 1 for count in counts),
+            memory_share=share,
+            gpu_unknown=gpu_unknown,
+            model=model,
+            revision=flags.get("--revision") or "main",
+            cache_dir=flags.get("--download-dir") or None,
+            model_unknown=model_unknown,
+        )
+
+    def cause(self, lines: Sequence[str]) -> Cause | None:
+        return find_cause(lines)
 
     async def read_info(self, get: Get, spec: InstanceSpec) -> InstanceInfo:
         """The version and the served model. --api-key locks /v1/... but not /version."""

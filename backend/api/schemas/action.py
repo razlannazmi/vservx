@@ -4,7 +4,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from api.enums import ActionResult, InstanceAction, InstanceSource
+from api.enums import ActionResult, InstanceAction, InstanceSource, PreflightKind, PreflightResult
 
 
 class ActionAsk(BaseModel):
@@ -44,6 +44,19 @@ class RedeployCheckRead(BaseModel):
     fingerprint: str | None = None
     # Whether the unit's file changed since systemd loaded it. Null when systemd doesn't say.
     unit_changed: bool | None = None
+
+
+class PreflightCheckRead(BaseModel):
+    """One check before a start. It warns, and never blocks."""
+
+    # Defaults would otherwise mark fields optional in the OpenAPI response schema.
+    model_config = ConfigDict(json_schema_serialization_defaults_required=True)
+
+    kind: PreflightKind
+    result: PreflightResult
+    text: str
+    # More lines under the text.
+    details: list[str] = []
 
 
 class ActionRead(BaseModel):

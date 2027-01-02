@@ -4,11 +4,11 @@ Everything specific to one framework (how its containers look, where it listens,
 metrics are called) lives in that framework's module. The rest of vservx only sees these shapes.
 """
 
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from api.enums import InstanceSource, InstanceTestKind
 
@@ -82,6 +82,65 @@ class InstanceSpec:
     api_key: str | None = field(repr=False)
     # The address --host binds; None when it isn't given.
     host: str | None = None
+
+
+@dataclass(frozen=True)
+class Mount:
+    # "bind" or "volume".
+    kind: str
+    # The server's path, or the volume's name.
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
+class Planned:
+    """What an instance will start with, as far as the checks before a start need it."""
+
+    source: InstanceSource
+    image: str
+    # May hold --api-key, so it's never shown or logged.
+    command: tuple[str, ...] = field(repr=False)
+    env: Mapping[str, str] = field(repr=False)
+    # False: a variable that isn't in env may still be set, in a place vservx doesn't read.
+    env_complete: bool
+    host_network: bool
+    # Host address and port, tcp only.
+    published: tuple[tuple[str, int], ...]
+    # A number: the first so many. Names: these, by index or UUID. None: not known.
+    gpus: Literal["all"] | int | tuple[str, ...] | None
+    mounts: tuple[Mount, ...]
+    # The home folder of the user it runs as; None when not known.
+    home: str | None
+
+
+@dataclass(frozen=True)
+class StartNeeds:
+    """What a framework needs to start with a Planned. What can't be told has its reason instead, for people."""
+
+    port: int | None
+    port_unknown: str | None
+    host: str | None
+    gpu_count: int
+    # The share of a GPU's whole memory it takes; None when it takes what's free, so only the model's size counts.
+    memory_share: float | None
+    gpu_unknown: str | None
+    # A folder, or a Hugging Face name.
+    model: str | None
+    revision: str
+    # Where its options say downloads go.
+    cache_dir: str | None
+    model_unknown: str | None
+
+
+@dataclass(frozen=True)
+class Cause:
+    """Why a run of an instance failed, from its output."""
+
+    # A sentence for people; None when only the line is known.
+    text: str | None
+    # The framework's own line, without its prefixes.
+    line: str
 
 
 @dataclass(frozen=True)
@@ -162,6 +221,14 @@ class Framework(Protocol):
     def recognises(self, image: str, command: str) -> bool: ...
 
     def describe(self, container: Container) -> InstanceSpec: ...
+
+    def needs(self, planned: Planned, version: str | None) -> StartNeeds:
+        """`version` is the framework's own, when vservx knows it."""
+        ...
+
+    def cause(self, lines: Sequence[str]) -> Cause | None:
+        """Why a run failed, from its last lines, oldest first. They may hold an earlier run's end too."""
+        ...
 
     async def read_info(self, get: Get, spec: InstanceSpec) -> InstanceInfo: ...
 

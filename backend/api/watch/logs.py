@@ -28,18 +28,22 @@ def _rfc3339(at: datetime) -> str:
     return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def docker_logs_args(name: str, cursor: LogCursor | None, started_at: datetime | None, lines: int) -> str:
+def docker_logs_args(name: str, cursor: LogCursor | None, started_at: datetime | None, lines: int,
+                     until: datetime | None = None) -> str:
     """`docker logs` arguments for at most the newest `lines` lines after `cursor`.
 
     - With a cursor: from a second before its time; new_lines drops what it already covered.
     - Without one: since the container started (or with no start, the newest `lines`).
     - `--tail` makes Docker read from the end of its log, so a long backlog can't make a read slow.
+    - `until` leaves out what came after it. Docker counts `lines` first, so fewer may be left.
     """
     args = "logs --timestamps"
     if cursor is not None and cursor.at is not None:
         args += f" --since {_rfc3339(cursor.at - timedelta(seconds=1))}"
     elif started_at is not None:
         args += f" --since {_rfc3339(started_at)}"
+    if until is not None:
+        args += f" --until {_rfc3339(until)}"
     return f"{args} --tail {lines} {shlex.quote(name)}"
 
 
@@ -89,13 +93,17 @@ def advance(cursor: LogCursor | None, lines: list[RawLine], journal: str | None 
     return LogCursor(last, count, journal)
 
 
-def journal_command(unit: str, user: bool, cursor: str | None, since: datetime | None, lines: int) -> str:
-    """journalctl for a unit's lines as JSON: after `cursor`, or the newest `lines` (since `since`)."""
+def journal_command(unit: str, user: bool, cursor: str | None, since: datetime | None, lines: int,
+                    until: datetime | None = None) -> str:
+    """journalctl for a unit's lines as JSON: after `cursor`, or the newest `lines` (since `since`, and to the end
+    of the second `until` is in)."""
     command = f"journalctl{' --user' if user else ''} -u {shlex.quote(unit)} -o json --no-pager"
     if cursor is not None:
         return f"{command} --after-cursor {shlex.quote(cursor)}"
     if since is not None:
         command += f" --since @{int(since.timestamp())}"
+    if until is not None:
+        command += f" --until @{int(until.timestamp()) + 1}"
     return f"{command} -n {lines}"
 
 

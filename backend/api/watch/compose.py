@@ -2,7 +2,8 @@
 the redeploy itself.
 
 - The checks change nothing.
-- compose's resolved file holds secret values, so what `config` prints never leaves the server, only its hash.
+- compose's resolved file holds secret values. What leaves the server of what `config` prints is its hash, and the
+  parts of one service that SETTINGS_FILTER lets through.
 """
 
 import asyncio
@@ -22,10 +23,11 @@ import asyncssh
 
 from api.config import Settings
 from api.db.crypto import current_key
+from api.snapshots.secrets import awk_secret_test
 from api.watch.actions import NO_DOCKER, ActionHost, ActionTarget, Outcome, attempt, failure_text
 from api.watch.docker import DockerAccess, ImageDefaults, run_docker
 from api.watch.frameworks import Container
-from api.watch.shell import CommandResult
+from api.watch.shell import CommandResult, answered
 
 NOT_COMPOSE = "Redeploy is only for containers started by docker compose."
 ONE_OFF = "This is a one-off container from docker compose run, which docker compose up does not replace."
@@ -266,6 +268,57 @@ def _others(path: str, rows: Collection[_Rights], user: str | None) -> Iterator[
             yield f"people in its access list{where}"
 
 
+# What a service is set to
+
+# Reads `config --format json`, one value a line, and prints {"service": {…}, "volumes": {…}, "end": true}:
+# - of the service `svc`, only the fields named here, and of `deploy` only its resources
+# - of its environment, no variable with a secret's name
+# - of the file's volumes, only their names: their options can hold a password
+# A comma is left before a closing bracket where something was dropped.
+SETTINGS_FILTER = r"""
+function key(k) { k = $0; sub(/^ *"/, "", k); sub(/".*/, "", k); return k }
+function has(list, word) { return index(" " list " ", " " word " ") > 0 }
+BEGIN { print "{" }
+END { print "\"end\": true}" }
+/^  "services": \{$/ { part = 1; next }
+/^  "volumes": \{$/ { part = 2; print "\"volumes\": {"; next }
+/^  [^ ]/ { if (part == 2) print "},"; part = 0; next }
+part == 2 && (/^    [^ ]/ || (/^      "/ && key() == "name")) { print; next }
+part != 1 { next }
+/^    "/ { on = key() == svc; if (on) print "\"service\": {"; next }
+/^    [^ ]/ { if (on) print "},"; on = 0; next }
+!on { next }
+/^      "/ { field = key(); sub_field = ""; keep = has("command deploy entrypoint environment gpus image network_mode ports runtime user volumes", field) }
+/^        "/ { sub_field = key() }
+/^      [^ ]/ { if (keep) print; next }
+!keep { next }
+field == "deploy" && sub_field != "resources" { next }
+field == "environment" { n = toupper(sub_field); if (""" + awk_secret_test("n") + r""") next }
+{ print }
+"""
+
+
+async def read_files(host: ActionHost, source: ComposeSource) -> tuple[list[FileCheck], str | None]:
+    """The files a redeploy reads, and what's wrong with them."""
+    # Without --env-file, compose reads .env in the project's folder when there is one.
+    default_env = () if source.env_files else (posixpath.join(source.directory, ".env"),)
+    paths = (*source.files, *source.env_files, *default_env)
+    listed = answered(await host.shell.run(files_command(paths)))
+    return parse_files(listed.stdout, paths, default_env)
+
+
+async def service_settings(host: ActionHost, source: ComposeSource) -> tuple[str, str | None]:
+    """What SETTINGS_FILTER prints for the service as the files are now, or why they can't be used. Compose only
+    reads files that read_files finds nothing wrong with. Raises like the shell when the server can't be reached."""
+    _, problem = await read_files(host, source)
+    if problem is not None:
+        return "", problem
+    service = shlex.quote(source.service)
+    shown = await _docker(host, f"{compose_args(source)} --profile '*' config --format json {service}"
+                                f" | awk -v svc={service} {shlex.quote(SETTINGS_FILTER)}")
+    return shown.stdout, None
+
+
 # The checks
 
 # What a dry run says when compose would replace a network whose settings changed.
@@ -295,11 +348,7 @@ async def check(host: ActionHost, source: ComposeSource, own_name: str, secrets:
         return ComposeCheck(host.docker.message or NO_DOCKER)
     if (await _docker(host, "compose version")).exit_status != 0:
         return ComposeCheck(NO_PLUGIN)
-    # Without --env-file, compose reads .env in the project's folder when there is one.
-    default_env = () if source.env_files else (posixpath.join(source.directory, ".env"),)
-    paths = (*source.files, *source.env_files, *default_env)
-    listed = _answered(await host.shell.run(files_command(paths)))
-    files, problem = parse_files(listed.stdout, paths, default_env)
+    files, problem = await read_files(host, source)
     if problem is not None:
         return ComposeCheck(problem, tuple(files))
     args = compose_args(source)
@@ -335,13 +384,7 @@ async def check(host: ActionHost, source: ComposeSource, own_name: str, secrets:
 
 
 async def _docker(host: ActionHost, args: str) -> CommandResult:
-    return _answered(await run_docker(host.shell, host.docker, args, host.sudo.password))
-
-
-def _answered(result: CommandResult) -> CommandResult:
-    if result.exit_status == -1:
-        raise ConnectionError("The connection to the server was lost")
-    return result
+    return answered(await run_docker(host.shell, host.docker, args, host.sudo.password))
 
 
 def _fingerprint(files: Sequence[FileCheck], resolved: str) -> str:

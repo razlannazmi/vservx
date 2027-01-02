@@ -213,11 +213,12 @@ _PS = [
 PS_OUTPUT = "\n".join(json.dumps(line) for line in _PS) + "\n"
 
 
-def _state(status: str = "running", exit_code: int = 0, oom_killed: bool = False) -> dict:
+def _state(status: str = "running", exit_code: int = 0, oom_killed: bool = False,
+           started_at: str = "2026-10-29T08:00:00.123456789Z") -> dict:
     return {"Status": status, "Running": status == "running", "Paused": status == "paused",
             "Restarting": status == "restarting", "OOMKilled": oom_killed, "Dead": status == "dead",
             "Pid": 4242, "ExitCode": exit_code, "Error": "",
-            "StartedAt": "2026-10-29T08:00:00.123456789Z", "FinishedAt": "0001-01-01T00:00:00Z"}
+            "StartedAt": started_at, "FinishedAt": "0001-01-01T00:00:00Z"}
 
 
 # The HostConfig fields INSPECT_FORMAT sends under "host", as Docker reports a plain `docker run`.
@@ -279,6 +280,10 @@ NVIDIA_SMI_OUTPUT = (
 )
 
 
+# gpu_memory.MEMORY_COMMAND's answer on the same server.
+GPU_MEMORY_OUTPUT = "0, GPU-aaa, H100, 7459, 81559, Disabled\n1, GPU-bbb, H100, 81559, 81559, Disabled\n"
+
+
 def metrics_text(prompt_tokens: float = 5000, generation_tokens: float = 1200) -> str:
     """/metrics of a recent vLLM with two engines (data parallel), in Prometheus text format."""
     labels = 'engine="{}",model_name="meta-llama/Llama-3.1-8B-Instruct"'
@@ -337,7 +342,8 @@ class FakeVLLM:
     token counters grow by 100 on every read of /metrics. Like the servers seen in the field, it
     keeps the connection open after a complete answer until the client hangs up.
 
-    A POST is answered as these say:
+    Requests are answered as these say:
+    - `healthy`: False makes /health answer 503.
     - `takes`: the kind of request the model takes: chat, completion, embedding or nothing.
     - `text`: the first text of a chat answer, sent `first_after` seconds after the answer began.
     - `then`: what follows the first text: it ends, stalls (until the client hangs up), breaks (the
@@ -346,6 +352,7 @@ class FakeVLLM:
 
     def __init__(self) -> None:
         self.version = "0.11.0"
+        self.healthy = True
         self.takes = "chat"
         self.text = "O"
         self.first_after = 0.0
@@ -439,7 +446,7 @@ class FakeVLLM:
     def _answer(self, path: str, authorization: str | None) -> tuple[int, str]:
         with self._lock:
             if path == "/health":
-                return 200, ""
+                return 200 if self.healthy else 503, ""
             if path == "/version":
                 return 200, json.dumps({"version": self.version})
             if path == "/v1/models":
@@ -495,6 +502,12 @@ def files_output(sums: dict[str, str], missing: str = "/srv/llm/.env") -> str:
     return "".join("\t".join(row) + "\n" for row in rows)
 
 
+def listening(*ports: int) -> str:
+    """/proc/net/tcp with these ports open on every address."""
+    return "  sl  local_address rem_address   st\n" + "".join(
+        f"   {i}: 00000000:{port:04X} 00000000:0000 0A 0:0\n" for i, port in enumerate(ports))
+
+
 class DockerHost:
     """Answers like a GPU server where docker needs sudo with a password: one vLLM container on
     the host network (its port is `vllm`'s, so port forwards reach it), plus nginx. Tests change
@@ -513,9 +526,10 @@ class DockerHost:
         self.image_failures = 0
         self.image_inspects = 0
         # What `docker logs` prints (whole lines, timestamps first), whatever its --since; how often it was
-        # asked, and how many seconds it takes to answer.
+        # asked, with which arguments last, and how many seconds it takes to answer.
         self.logs: list[str] = []
         self.log_reads = 0
+        self.log_args = ""
         self.logs_delay = 0.0
         # The arguments of every start, stop, restart and kill; what they fail with, if they do; and how many
         # seconds each takes to answer.
@@ -528,6 +542,17 @@ class DockerHost:
         self.deployed: list[str] = []
         self.trial_error: str | None = None
         self.up_error: str | None = None
+        # For the checks before a start:
+        # - /proc/net/tcp, where vLLM's own port listens
+        # - each GPU's free and total memory, how long that takes to answer, and who uses it
+        # - the compose file's settings, as compose.SETTINGS_FILTER prints them
+        # - what `tar tv` prints for a path in the container; anything else isn't there
+        self.listeners = listening(vllm.port)
+        self.gpu_memory = GPU_MEMORY_OUTPUT
+        self.memory_delay = 0.0
+        self.gpu_processes = f"GPU-aaa\t74100\t0::/system.slice/docker-{CONTAINER_ID}.scope|\n"
+        self.settings = ""
+        self.cached: dict[str, str] = {}
 
     def _inspect_line(self, **fields: object) -> str:
         args = ["serve", MODEL, "--port", str(self._vllm.port)]
@@ -550,6 +575,18 @@ class DockerHost:
         """The container stopped with this exit code, without being restarted."""
         self.inspect = self._inspect_line(id=container_id, state=_state("exited", exit_code=code))
 
+    def pause(self) -> None:
+        """`docker pause`: it keeps its port and its memory."""
+        self.inspect = self._inspect_line(state=_state("paused"))
+
+    def never_ran(self) -> None:
+        """The container failed before its program started, so it has no start time."""
+        self.inspect = self._inspect_line(state=_state("exited", exit_code=1, started_at="0001-01-01T00:00:00Z"))
+
+    def restarted(self, count: int, started_at: str) -> None:
+        """Docker started the container again by itself, for the `count`th time."""
+        self.inspect = self._inspect_line(restart_count=count, state=_state(started_at=started_at))
+
     def _act(self, args: str) -> tuple[str, str, int]:
         self.acted.append(args)
         if self.action_error is not None:
@@ -560,6 +597,8 @@ class DockerHost:
         return f"{CONTAINER_ID}\n", "", 0
 
     def _compose(self, args: str) -> tuple[str, str, int]:
+        if " config --format json " in args:
+            return self.settings, "", 0
         if " --dry-run " in args:
             return "", "interactive run is not supported in dry-run mode\n", 1
         if " run " in args:
@@ -597,6 +636,12 @@ class DockerHost:
                 return self.ps, "", 0
             if args.startswith("compose "):
                 return self._compose(args)
+            if args.startswith("cp "):
+                path = shlex.split(args)[1].partition(":")[2]
+                missing = f"Error response from daemon: Could not find the file {path} in container {CONTAINER_ID}\n"
+                return (self.cached[path], "", 0) if path in self.cached else ("", missing, 2)
+            if args.startswith("diff "):
+                return "", "", 0
             if args.startswith("rm "):
                 return "", "", 0
             if args.startswith("inspect --type image "):
@@ -609,11 +654,18 @@ class DockerHost:
                 return self.inspect, "", 0
             if args.startswith("logs "):
                 self.log_reads += 1
+                self.log_args = args
                 printed = "".join(line + "\n" for line in self.logs), "", 0
                 return _later(self.logs_delay, printed) if self.logs_delay else printed
             if args.split()[0] in ("start", "stop", "restart", "kill"):
                 answer = self._act(args)
                 return _later(self.action_delay, answer) if self.action_delay else answer
+        if command.startswith("cat /proc/net/tcp "):
+            return self.listeners, "", 0
+        if command.startswith("nvidia-smi --query-gpu=index,uuid,name,memory.free"):
+            return _later(self.memory_delay, (self.gpu_memory, "", 0))
+        if command.startswith("nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory"):
+            return self.gpu_processes, "", 0
         if command.startswith("nvidia-smi "):
             return NVIDIA_SMI_OUTPUT, "", 0
         return "", f"bash: {command.split()[0]}: command not found\n", 127
@@ -621,6 +673,25 @@ class DockerHost:
 
 def docker_host(vllm: FakeVLLM, *, sudo_password: str) -> DockerHost:
     return DockerHost(vllm, sudo_password)
+
+
+# Reads a server's watch.
+View = Callable[[], dict]
+
+
+def ready_instance(api: TestClient, w: str, sshd: Sshd, fake_vllm: FakeVLLM) -> tuple[DockerHost, str, View]:
+    """A watched server that allows actions, with vllm-llama ready: what answers for it, the instance's
+    path, and a function that reads the watch."""
+    host = docker_host(fake_vllm, sudo_password="ssh-pw")
+    server_id = watched_server(api, w, sshd(password="ssh-pw", commands=host))
+    server = f"{w}/servers/{server_id}"
+    assert api.patch(server, json={"allow_actions": True}).status_code == 200
+
+    def view() -> dict:
+        return api.get(f"{server}/watch").json()
+
+    wait_for(view, lambda v: v["instances"] and v["instances"][0]["state"] == "ready")
+    return host, f"{server}/instances/vllm-llama", view
 
 
 # --- A server running vLLM as systemd services.
@@ -653,6 +724,7 @@ class SystemdHost:
     or fails with `user_error`. Starts with one vLLM service, vllm-llama.service, on `vllm`'s port."""
 
     def __init__(self, vllm: FakeVLLM) -> None:
+        self._port = vllm.port
         self.units = "vllm-llama.service loaded active running vLLM\n"
         self.files = "vllm-llama.service enabled enabled\n"
         self.show = show_block("vllm-llama.service", f"/opt/venv/bin/vllm serve {MODEL} --port {vllm.port}",
@@ -705,8 +777,19 @@ class SystemdHost:
             if " kill " in command and self.killed is not None:
                 self.show = self.killed
             return "", "", 0
+        reload = f"NeedDaemonReload={'yes' if self.needs_reload else 'no'}\n"
         if " show -p NeedDaemonReload " in command:
-            return f"NeedDaemonReload={'yes' if self.needs_reload else 'no'}\n", "", 0
+            return reload, "", 0
+        if "printf 'Home=" in command:
+            return f"{self.show}\nUser=llm\nEnvironmentFiles=\n{reload}Home=/home/llm\n", "", 0
+        if command.startswith("LC_ALL=C "):
+            return "", f"{command.split()[1]}: cannot access: No such file or directory\n", 1
+        if command.startswith("cat /proc/net/tcp "):
+            return listening(self._port), "", 0
+        if command.startswith("nvidia-smi --query-gpu=index,uuid,name,memory.free"):
+            return GPU_MEMORY_OUTPUT, "", 0
+        if command.startswith("nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory"):
+            return "GPU-aaa\t74100\t0::/system.slice/vllm-llama.service|\n", "", 0
         if command.startswith(("systemctl ", "TZ=UTC LC_ALL=C systemctl ")):
             return self._systemctl(command)
         if command.startswith("cg="):

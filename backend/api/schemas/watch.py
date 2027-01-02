@@ -32,6 +32,14 @@ class UsagePointRead(BaseModel):
     ttft_seconds: float | None
 
 
+class CauseRead(BaseModel):
+    """Why a run of an instance failed, from its output."""
+
+    # None when only the framework's own line is known.
+    text: str | None
+    line: str
+
+
 class WatchedInstanceRead(BaseModel):
     model_config = _READ
 
@@ -66,6 +74,8 @@ class WatchedInstanceRead(BaseModel):
     actions: list[InstanceAction] = []
     # Why it can't be redeployed.
     redeploy_message: str | None = None
+    # Why its run failed; while it's starting again, why the run before did.
+    cause: CauseRead | None = None
 
 
 class RemovedInstanceRead(BaseModel):

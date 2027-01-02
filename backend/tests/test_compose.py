@@ -23,6 +23,7 @@ from api.watch.compose import (
     parse_files,
     read_source,
     redeploy,
+    service_settings,
     trial_args,
     up_command,
 )
@@ -212,8 +213,12 @@ class Compose:
         return CommandResult(0, "", "")
 
 
+def _host(server: Compose) -> ActionHost:
+    return ActionHost(server, DockerAccess(DockerStatus.PLAIN, "docker", None), SudoState(None))
+
+
 def _check(server: Compose) -> ComposeCheck:
-    host = ActionHost(server, DockerAccess(DockerStatus.PLAIN, "docker", None), SudoState(None))
+    host = _host(server)
     found = asyncio.run(check(host, SOURCE, "llm-web-1", ("vllm-key",), Settings(_env_file=None)))
     # Never the resolved file, which holds secrets, and never a change.
     assert not any(" up " in command or (" run " in command and " --dry-run run " not in command)
@@ -235,6 +240,19 @@ def test_check_of_a_good_file(client: TestClient) -> None:
     assert len({each.fingerprint for each in (found, _check(edited), _check(resolved))}) == 3
     nothing = Compose(**{"config | sha256sum": CommandResult(0, f"{sha256(b'').hexdigest()}  -\n", "")})
     assert "unable to read" in _check(nothing).problem
+
+
+def test_settings_are_not_read_from_a_file_everyone_can_change() -> None:
+    good = Compose(**{"--format json": CommandResult(0, '{"service": {}}', "")})
+    assert asyncio.run(service_settings(_host(good), SOURCE)) == ('{"service": {}}', None)
+    # Nothing that compose prints leaves the server unfiltered.
+    assert all(" | awk -v svc=web " in command for command in good.commands if " config " in command)
+    path = SOURCE.files[0]
+    rows = _files(ME, ("path", path), ROOT, ("-", "666", *MINE[2:-1], path), ("file", "ab" * 32, path))
+    open_file = Compose(**{'-c "$t"': CommandResult(0, rows, "")})
+    text, problem = asyncio.run(service_settings(_host(open_file), SOURCE))
+    assert text == "" and "Everyone on the server" in problem
+    assert not any(" config " in command for command in open_file.commands)
 
 
 def test_check_reports_unset_variables(client: TestClient) -> None:

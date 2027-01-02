@@ -18,11 +18,42 @@ Actions are off until the workspace's owner turns on **Allow actions** in the se
 
 **Stop lasts until something starts it.** A container with `restart: always` starts again when Docker or the server restarts, and an enabled service when the server does.
 
-**Everything but Start asks first,** naming the instance, its model, its server and how many requests will be cut off.
+**Everything but Start asks first,** naming the instance, its model, its server and how many requests will be cut off. Start asks only when [a check](#checks-before-a-start) warns.
 
 **One at a time.** An instance takes one action at a time, and a compose redeploy runs alone among the containers of its service.
 
 **Time limit.** After 120 seconds (`VSERVX_ACTION_TIMEOUT_SECONDS`), or 30 minutes for a redeploy (`VSERVX_REDEPLOY_TIMEOUT_SECONDS`), an action is reported as failed, and vservx stops waiting. The command may still finish on the server, and the instance's state shows it when it does.
+
+## Checks before a start
+
+Before Start, Restart and Redeploy, vservx reads three things on the server:
+
+| Check | Warns when |
+|---|---|
+| Port | another instance or program already uses a port this instance needs |
+| GPU memory | its GPUs won't have enough free memory, and it says who uses the rest |
+| Model | the model isn't on the server, or only a part of it is |
+
+- **They never block.** With a warning the button reads "Restart anyway", and it's your decision.
+- **Start** runs them first and goes ahead when none warns. **Restart** and **Redeploy** show them in their dialog, and you can press the button before they're done.
+- **Its own port and memory don't count against it.** A restart gives both back, and so do the containers a redeploy replaces.
+- **Redeploy** is checked with the compose file as it is now.
+- **"Not checked"** means vservx can't tell, and says why. All checks together get 10 seconds (`VSERVX_PREFLIGHT_TIMEOUT_SECONDS`).
+
+How much memory vLLM needs depends on its version. Before 0.34 it's `--gpu-memory-utilization` of each GPU's whole memory. Later versions use what's free, so only the size of the model's weights counts.
+
+What they don't see:
+
+- **Later changes.** Another instance that's still loading can take the memory a second later.
+- **Options in a file** (`--config`), and those a script sets when it starts vLLM.
+- **An edited unit file** that systemd hasn't loaded yet.
+- **The size of a model that isn't on the server,** and options that shrink one while it loads.
+- **Some models inside a container or a named volume.** Docker can't list a folder of weights without reading them all, which would block the container meanwhile. So only Hugging Face's cache, which holds links, is checked there, and the size of a model with a single weight file stays unknown. A model in a bind mount is read on the server and has neither limit.
+- **LoRA adapters, a separate tokenizer or a draft model.**
+
+When a start fails anyway, the instance's page shows [why it crashed](monitoring.md#why-it-crashed).
+
+To read the compose file's settings, vservx runs `docker compose config` on the server and takes only the service's command, environment, image, ports, mounts, user, network and GPUs. Environment variables with secret-looking names stay there.
 
 ## The Allow actions switch
 
@@ -84,7 +115,7 @@ The redeploy goes on when the connection to the server drops.
 
 ### Limits
 
-- **vLLM's own errors come too late.** The trial can't find a wrong vLLM flag or too little GPU memory, and by then the old container is gone. Its settings are in [Snapshots](snapshots.md).
+- **vLLM's own errors come too late.** The trial can't find a wrong vLLM flag, and by then the old container is gone. Its settings are in [Snapshots](snapshots.md). Too little GPU memory shows in the [checks before a start](#checks-before-a-start).
 - **Images aren't pulled again.** One that's already on the server is used as it is, unless the file's `pull_policy` says otherwise. A missing one is pulled.
 - **Files that the compose file brings in,** with `include`, `extends` or a service's `env_file`, aren't checked for who can change them. A change to them since the dialog is still refused.
 - **A missing folder isn't an error.** compose creates a bind mount's folder on the server when it isn't there, unless the file sets `create_host_path: false`.

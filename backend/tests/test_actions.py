@@ -37,14 +37,15 @@ from tests.helpers import (
     SERVER_BODY,
     VLLM_API_KEY,
     Db,
-    DockerHost,
     FakeSSHD,
     FakeVLLM,
     RecordingStore,
     Sshd,
     SystemdHost,
+    View,
     docker_host,
     public_line,
+    ready_instance,
     wait_for,
     watched_server,
 )
@@ -361,22 +362,6 @@ def test_only_the_run_an_action_ended_is_stopped(sshd: Sshd, fake_vllm: FakeVLLM
 # --- Running and recording actions, through the API
 
 BODY = {"container_id": CONTAINER_ID}
-View = Callable[[], dict]
-
-
-def _ready(api: TestClient, w: str, sshd: Sshd, fake_vllm: FakeVLLM) -> tuple[DockerHost, str, View]:
-    """A watched server that allows actions, with vllm-llama ready: what answers for it, the instance's
-    path, and a function that reads the watch."""
-    host = docker_host(fake_vllm, sudo_password="ssh-pw")
-    server_id = watched_server(api, w, sshd(password="ssh-pw", commands=host))
-    server = f"{w}/servers/{server_id}"
-    assert api.patch(server, json={"allow_actions": True}).status_code == 200
-
-    def view() -> dict:
-        return api.get(f"{server}/watch").json()
-
-    wait_for(view, lambda v: v["instances"] and v["instances"][0]["state"] == "ready")
-    return host, f"{server}/instances/vllm-llama", view
 
 
 def _done(view: View) -> dict:
@@ -394,7 +379,7 @@ def _rows(db: Db) -> list[tuple]:
 
 def test_stop_is_run_and_recorded(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd,
                                   fake_vllm: FakeVLLM, db: Db) -> None:
-    host, path, view = _ready(api, w, sshd, fake_vllm)
+    host, path, view = ready_instance(api, w, sshd, fake_vllm)
     store = client.app.state.actions._history = RecordingStore()
     assert view()["instances"][0]["actions"] == ["restart", "stop", "kill"]
 
@@ -458,7 +443,7 @@ def test_service_that_wont_stop_can_be_force_killed(watching: None, api: TestCli
 
 def test_who_may_act(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd, fake_vllm: FakeVLLM,
                      member_headers, outsider_headers) -> None:
-    host, path, _ = _ready(api, w, sshd, fake_vllm)
+    host, path, _ = ready_instance(api, w, sshd, fake_vllm)
     viewer = member_headers(WorkspaceRole.VIEWER)
     assert client.post(f"{path}/stop", json=BODY, headers=viewer).status_code == 403
     assert client.post(f"{path}/stop", json=BODY, headers=outsider_headers).status_code == 404
@@ -468,7 +453,7 @@ def test_who_may_act(watching: None, client: TestClient, api: TestClient, w: str
 
 
 def test_refused_actions(watching: None, api: TestClient, w: str, sshd: Sshd, fake_vllm: FakeVLLM) -> None:
-    host, path, _ = _ready(api, w, sshd, fake_vllm)
+    host, path, _ = ready_instance(api, w, sshd, fake_vllm)
     replaced = api.post(f"{path}/stop", json={"container_id": "other"})
     assert replaced.status_code == 409 and "replaced" in replaced.json()["detail"]
     assert api.post(f"{path}/start", json=BODY).status_code == 409  # it's running
@@ -483,7 +468,7 @@ def test_refused_actions(watching: None, api: TestClient, w: str, sshd: Sshd, fa
 
 def test_failure_is_masked_and_hidden_from_viewers(watching: None, client: TestClient, api: TestClient, w: str,
                                                    sshd: Sshd, fake_vllm: FakeVLLM, member_headers, db: Db) -> None:
-    host, path, view = _ready(api, w, sshd, fake_vllm)
+    host, path, view = ready_instance(api, w, sshd, fake_vllm)
     host.action_error = f"cannot stop: {VLLM_API_KEY}\n"
     api.post(f"{path}/stop", json=BODY)
     [action] = _done(view)["latest_actions"]
@@ -497,7 +482,7 @@ def test_failure_is_masked_and_hidden_from_viewers(watching: None, client: TestC
 
 def test_no_row_no_action(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd,
                           fake_vllm: FakeVLLM, monkeypatch: pytest.MonkeyPatch) -> None:
-    host, path, _ = _ready(api, w, sshd, fake_vllm)
+    host, path, _ = ready_instance(api, w, sshd, fake_vllm)
 
     def broken() -> None:
         raise RuntimeError("database is gone")
@@ -513,7 +498,7 @@ def test_no_row_no_action(watching: None, client: TestClient, api: TestClient, w
 
 def test_actions_off(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd, fake_vllm: FakeVLLM,
                      monkeypatch: pytest.MonkeyPatch) -> None:
-    host, path, view = _ready(api, w, sshd, fake_vllm)
+    host, path, view = ready_instance(api, w, sshd, fake_vllm)
     server = path.rsplit("/instances", 1)[0]
     api.patch(server, json={"allow_actions": False})
     assert (view()["actions_off"], view()["instances"][0]["actions"]) == ("not_allowed", [])
@@ -526,7 +511,7 @@ def test_actions_off(watching: None, client: TestClient, api: TestClient, w: str
 
 def test_switched_off_before_it_ran(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd,
                                     fake_vllm: FakeVLLM, monkeypatch: pytest.MonkeyPatch) -> None:
-    host, path, view = _ready(api, w, sshd, fake_vllm)
+    host, path, view = ready_instance(api, w, sshd, fake_vllm)
 
     async def switched_off(watch: ServerWatch, reread_logs: str | None = None) -> bool:
         async with client.app.state.sessionmaker() as session:
@@ -549,7 +534,7 @@ def test_this_machine_in_container_is_read_only(monkeypatch: pytest.MonkeyPatch)
 
 def test_interrupted_by_restart(watching: None, client: TestClient, api: TestClient, w: str, sshd: Sshd,
                                 fake_vllm: FakeVLLM, db: Db) -> None:
-    host, path, _ = _ready(api, w, sshd, fake_vllm)
+    host, path, _ = ready_instance(api, w, sshd, fake_vllm)
     actions = client.app.state.actions
     store = actions._history = RecordingStore()
     host.action_delay = 30.0

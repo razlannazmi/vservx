@@ -52,6 +52,22 @@ Good to know:
 
 **Recognising a test.** In vLLM's request log or traces, look for a prompt that starts with `vservx test:`. From vLLM 0.7.0 on, the request ID also holds `vservx-test-` and eight characters, as in `chatcmpl-vservx-test-1a2b3c4d`. vservx calls vLLM directly, so a tool such as Langfuse shows the test only when vLLM itself sends it traces, and not when a gateway in front of vLLM does.
 
+## Why it crashed
+
+When an instance reads Crashed or Restarting, its page shows why: a sentence for the causes vservx knows, and vLLM's own line under it.
+
+```
+Not enough free GPU memory: 9.2 GiB free, 21.6 GiB needed.
+ValueError: Free memory on device cuda:0 (9.2/24.0 GiB) on startup is less than desired GPU memory utilization …
+```
+
+- **Known causes:** GPU memory, the KV cache, no GPU, a port in use, a model that's gated, not found or can't be downloaded, an unknown option, a model this vLLM doesn't support, and a full disk. Any other error shows only vLLM's line.
+- **A container that restarts over and over** reads Starting most of the time. Its page shows why the run before failed, under "The previous run failed:".
+- **Where it comes from:** the last 500 lines of that run's output (`VSERVX_LOG_TAIL_LINES`), read once per run. It needs no history store, and nothing is stored.
+- **What doesn't count:** errors vLLM went on after. vservx knows that from a successful `/health` request after them, so it can't tell when vLLM doesn't log those.
+- **Who sees it:** everyone who can see the instance's logs. Secrets are [masked](#masking) the same way.
+- **When nothing shows,** vservx can't read the output, or found no error in it. An instance killed for running out of the server's memory says so instead, and a stopped one shows nothing.
+
 ## Logs
 
 An instance's **Logs** tab shows vLLM's output: `docker logs` for a container, `journalctl` for a systemd service.

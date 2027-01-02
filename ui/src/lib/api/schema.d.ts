@@ -829,6 +829,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check Start
+         * @description What would make the instance fail to start: its port, its GPU memory and its model, read from the server now.
+         *     Changes nothing, and the action can be started whatever it says.
+         *
+         *     - 404 for an instance vservx doesn't see on the server.
+         *     - 409 when the action isn't possible now; `detail` says why.
+         *     - 503 when the connection to the server was lost.
+         */
+        get: operations["check_start_api_workspaces__workspace_id__servers__server_id__instances__name__preflight_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/servers/{server_id}/instances/{name}/{action}": {
         parameters: {
             query?: never;
@@ -1221,6 +1246,16 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * CauseRead
+         * @description Why a run of an instance failed, from its output.
+         */
+        CauseRead: {
+            /** Text */
+            text: string | null;
+            /** Line */
+            line: string;
         };
         /** CheckKeyRead */
         CheckKeyRead: {
@@ -1652,6 +1687,33 @@ export interface components {
              */
             new_password: string;
         };
+        /**
+         * PreflightCheckRead
+         * @description One check before a start. It warns, and never blocks.
+         */
+        PreflightCheckRead: {
+            kind: components["schemas"]["PreflightKind"];
+            result: components["schemas"]["PreflightResult"];
+            /** Text */
+            text: string;
+            /**
+             * Details
+             * @default []
+             */
+            details: string[];
+        };
+        /**
+         * PreflightKind
+         * @description What is checked before an instance starts.
+         * @enum {string}
+         */
+        PreflightKind: "port" | "gpu_memory" | "model";
+        /**
+         * PreflightResult
+         * @description What a check before a start found.
+         * @enum {string}
+         */
+        PreflightResult: "passed" | "warning" | "not_checked";
         /** ProfileUpdate */
         ProfileUpdate: {
             /** Name */
@@ -2310,6 +2372,7 @@ export interface components {
             actions: components["schemas"]["InstanceAction"][];
             /** Redeploy Message */
             redeploy_message: string | null;
+            cause: components["schemas"]["CauseRead"] | null;
         };
         /** WorkspaceCreate */
         WorkspaceCreate: {
@@ -4079,6 +4142,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RedeployCheckRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_start_api_workspaces__workspace_id__servers__server_id__instances__name__preflight_get: {
+        parameters: {
+            query: {
+                action: "start" | "restart" | "redeploy";
+                source?: components["schemas"]["InstanceSource"];
+            };
+            header?: never;
+            path: {
+                server_id: number;
+                name: string;
+                workspace_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightCheckRead"][];
                 };
             };
             /** @description Validation Error */

@@ -20,11 +20,20 @@ from api.config import Settings
 from api.db.base import utcnow
 from api.enums import ActionResult, ActionsOff, InstanceAction, InstanceSource, ServerKind, WatchState
 from api.history.types import AuditEntry, HistoryStore
-from api.models import ActionHistory, Instance, Server, User
-from api.schemas.action import ActionAsk, ActionRead, ComposeFileRead, RedeployCheckRead
+from api.models import ActionHistory, Instance, Server, Snapshot, User
+from api.schemas.action import ActionAsk, ActionRead, ComposeFileRead, PreflightCheckRead, RedeployCheckRead
 from api.watch import compose, local
-from api.watch.actions import ActionHost, ActionTarget, Outcome, actions_for, run_action, unit_changed
+from api.watch.actions import (
+    UNEXPECTED,
+    ActionHost,
+    ActionTarget,
+    Outcome,
+    actions_for,
+    run_action,
+    unit_changed,
+)
 from api.watch.frameworks import instance_key
+from api.watch.preflight import CantPlan, preflight
 from api.watch.server import ServerWatch
 from api.watch.watcher import Watcher
 
@@ -47,11 +56,14 @@ REPLACED = "This instance was replaced after you opened it. Review it and try ag
 CHANGED = "This instance changed before the action could run. Review it and try again."
 CANT_READ = "vservx was unable to read the server again, so nothing was changed."
 CANT_CHECK = "vservx was unable to read the server. Try again."
-UNEXPECTED = "vservx encountered an error. Its log contains the details."
 
 
 class ActionRefused(Exception):
     """The action can't be started now; str(exc) says why, for people."""
+
+
+class ServerLost(Exception):
+    """The connection to the server broke."""
 
 
 class InstanceNotWatched(Exception):
@@ -178,6 +190,35 @@ class ActionRunner:
                 unset=list(found.unset), fingerprint=found.fingerprint)
         with _reading():
             return RedeployCheckRead(unit_changed=await unit_changed(self._host(watch), target.container))
+
+    async def preflight(self, server: Server, source: InstanceSource, name: str,
+                        action: InstanceAction) -> list[PreflightCheckRead]:
+        """What would make the action's start fail. Raises like `run`, or ServerLost."""
+        key = instance_key(source, name)
+        watch, target = self._find(server, key)
+        self._require_offered(target, action)
+        files = target.compose if action is InstanceAction.REDEPLOY else None
+        host, watched = self._host(watch), watch.watched()
+        version = await self._last_version(server.id, target)
+        try:
+            return await preflight(host, action, key, watched, files if isinstance(files, compose.ComposeSource) else None,
+                                   version, self._settings)
+        except CantPlan as exc:
+            raise ActionRefused(str(exc)) from None
+        except (asyncssh.Error, OSError):
+            raise ServerLost from None
+
+    async def _last_version(self, server_id: int, target: ActionTarget) -> str | None:
+        """What the newest snapshot of this container, or of this service, says it ran."""
+        container = target.container
+        query = (select(Snapshot.vllm_version).join(Instance, Snapshot.instance_id == Instance.id)
+                 .where(Instance.server_id == server_id, Instance.source == container.source,
+                        Instance.name == container.name, Snapshot.vllm_version.is_not(None))
+                 .order_by(Snapshot.id.desc()).limit(1))
+        if container.source is InstanceSource.DOCKER:
+            query = query.where(Snapshot.container_id == container.id)
+        async with self._sessionmaker() as session:
+            return await session.scalar(query)
 
     async def _check_compose(self, watch: ServerWatch, target: ActionTarget) -> compose.ComposeCheck | None:
         """What the checks of the container's compose files find now. None for a systemd service."""
