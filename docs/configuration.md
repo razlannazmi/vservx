@@ -48,6 +48,7 @@ For [actions](actions.md) on instances.
 | `VSERVX_ACTION_TIMEOUT_SECONDS` | `120` | The longest a start, stop, restart or force kill may take |
 | `VSERVX_REDEPLOY_TIMEOUT_SECONDS` | `1800` | The same for a redeploy |
 | `VSERVX_ACTION_OUTPUT_LINES` | `20` | Lines kept from a failed action's output |
+| `VSERVX_PREFLIGHT_TIMEOUT_SECONDS` | `10` | The longest all [checks before a start](actions.md#checks-before-a-start) may take together |
 
 ## History store
 

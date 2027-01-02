@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 LOST = "The connection to the server was lost. The action may still finish."
 NO_MESSAGE = "The action failed without a message."
+UNEXPECTED = "vservx encountered an error. Its log contains the details."
 NO_DOCKER = "vservx is unable to run docker on this server."
 SYSTEMD_NEEDS_SUDO = ("This server needs sudo to control system services. Add the sudo password in the server's "
                       "settings, or allow the command in sudoers.")

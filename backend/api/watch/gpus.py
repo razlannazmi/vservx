@@ -22,7 +22,7 @@ class Gpu:
     temperature: float | None
 
 
-def _number(text: str) -> float | None:
+def number(text: str) -> float | None:
     # nvidia-smi says "[N/A]" or "[Not Supported]" for what a GPU doesn't report.
     try:
         return float(text)
@@ -37,8 +37,8 @@ def parse_gpus(stdout: str) -> list[Gpu]:
         if len(fields) < 7 or not fields[0].isdigit():
             continue
         index, uuid, name, utilization, used, total, temperature = fields[:7]
-        gpus.append(Gpu(index=int(index), uuid=uuid, name=name, utilization=_number(utilization),
-                        memory_used=_number(used), memory_total=_number(total), temperature=_number(temperature)))
+        gpus.append(Gpu(index=int(index), uuid=uuid, name=name, utilization=number(utilization),
+                        memory_used=number(used), memory_total=number(total), temperature=number(temperature)))
     return gpus
 
 

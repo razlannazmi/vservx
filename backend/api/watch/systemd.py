@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from api.enums import InstanceSource
-from api.snapshots.secrets import SECRET_NAME_PARTS, SECRET_NAME_SUFFIXES, is_secret_env, mask_args, placeholder
+from api.snapshots.secrets import awk_secret_test, is_secret_env, mask_args, placeholder
 from api.watch.frameworks import Container
 
 # Env a unit keeps with its value. VLLM_API_KEY is held in memory only.
@@ -26,10 +26,7 @@ SHOW_PROPERTIES = (
 
 # POSIX awk only (no gensub, FPAT): servers may run mawk or busybox awk. No single quotes, so the
 # program can sit in a single-quoted shell word.
-_AWK_SECRET_TEST = " || ".join(
-    [f'index(u, "{part}") > 0' for part in SECRET_NAME_PARTS]
-    + [f'substr(u, length(u) - {len(s) - 1}) == "{s}"' for s in SECRET_NAME_SUFFIXES]
-)
+_AWK_SECRET_TEST = awk_secret_test("u")
 _AWK_KEPT_TEST = " || ".join(f'name == "{n}"' for n in UNIT_KEPT_ENV)
 
 # rewrite(rest, mode) goes through the words of an Environment= value, split the way systemd does:
@@ -100,14 +97,17 @@ function credential(rest,   p, id) {
 
 # Only known `show` lines go out: a raw newline inside a quoted Environment value would otherwise
 # let the tail of a multi-line secret through.
-_AWK_KNOWN_LINE = " || ".join(f'index($0, "{key}=") == 1' for key in SHOW_PROPERTIES)
-
-ENV_FILTER_AWK = _AWK_FUNCTIONS + r"""
+def _env_filter(properties: tuple[str, ...]) -> str:
+    known = " || ".join(f'index($0, "{key}=") == 1' for key in properties)
+    return _AWK_FUNCTIONS + r"""
 {
   if (index($0, "Environment=") == 1) print "Environment=" rewrite(substr($0, 13), "show")
-  else if ($0 ~ /^[ \t]*$/ || (""" + _AWK_KNOWN_LINE + r""")) print
+  else if ($0 ~ /^[ \t]*$/ || (""" + known + r""")) print
 }
 """
+
+
+ENV_FILTER_AWK = _env_filter(SHOW_PROPERTIES)
 
 # Directive names may be followed by whitespace before "=", and a commented-out line is masked too.
 # A trailing backslash (before a CR or not) joins the next line, so a continued directive is masked as
@@ -169,6 +169,19 @@ def safe_unit(name: str) -> bool:
 def needs_reload_command(unit: str, user: bool) -> str:
     """Prints NeedDaemonReload=yes when the unit's file changed since systemd loaded it."""
     return f"LC_ALL=C {_systemctl(user)} show -p NeedDaemonReload -- {shlex.quote(unit)}"
+
+
+SETTINGS_PROPERTIES = ("ExecStart", "User", "Environment", "EnvironmentFiles", "NeedDaemonReload")
+
+
+def settings_command(unit: str, user: bool) -> str:
+    """What the unit starts with, its variables filtered as in `show`, and a last line, Home=, with the home folder of
+    the user it runs as."""
+    sc, name = _systemctl(user), shlex.quote(unit)
+    home = "h=$HOME" if user else (f'u=$({sc} show -p User -- {name}); u=${{u#User=}}; '
+                                   'h=$(getent passwd "${u:-root}" | cut -d: -f6)')
+    return (f"LC_ALL=C {sc} show --no-pager -p {','.join(SETTINGS_PROPERTIES)} -- {name}"
+            f" | LC_ALL=C awk {shlex.quote(_env_filter(SETTINGS_PROPERTIES))}; {home}; printf 'Home=%s\\n' \"$h\"")
 
 
 @dataclass(frozen=True)
@@ -247,7 +260,7 @@ def _int(value: str) -> int | None:
     return int(text) if text is not None and text.lstrip("-").isdigit() else None
 
 
-def _argv(exec_start: str) -> list[str]:
+def exec_argv(exec_start: str) -> list[str]:
     match = _ARGV.search(exec_start)
     if not match:
         return []
@@ -257,12 +270,12 @@ def _argv(exec_start: str) -> list[str]:
         return match[1].split()
 
 
-def _env_entries(value: str) -> tuple[str, ...]:
+def env_entries(value: str) -> tuple[str, ...]:
     return tuple(plain for _, plain, _ in _words(value, show=True) if plain is not None)
 
 
 def _unit(props: dict[str, str]) -> UnitInfo:
-    entries = _env_entries(props.get("Environment", ""))
+    entries = env_entries(props.get("Environment", ""))
     pairs = (entry.partition("=") for entry in entries if "=" in entry)
     return UnitInfo(
         name=props.get("Id", ""),
@@ -274,7 +287,7 @@ def _unit(props: dict[str, str]) -> UnitInfo:
         started_at=_timestamp(props.get("ExecMainStartTimestamp", "")),
         finished_at=_timestamp(props.get("ExecMainExitTimestamp", "")),
         restarts=_int(props.get("NRestarts", "")) or 0,
-        argv=_argv(props.get("ExecStart", "")),
+        argv=exec_argv(props.get("ExecStart", "")),
         env={name: val for name, _, val in pairs if name in UNIT_KEPT_ENV},
         env_entries=entries,
         control_group=props.get("ControlGroup", ""),

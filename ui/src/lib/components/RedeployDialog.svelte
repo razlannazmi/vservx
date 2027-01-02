@@ -2,14 +2,17 @@
   import { untrack } from "svelte";
   import { redeployNotes, unsetWarning } from "$lib/actions";
   import { api, errorMessage, type RedeployCheckRead } from "$lib/api/client";
+  import PreflightChecks from "$lib/components/PreflightChecks.svelte";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { localDateTime, relativeTime } from "$lib/format";
   import { history } from "$lib/history.svelte";
+  import { confirmLabel, loadPreflight, type Preflight } from "$lib/preflight";
   import type { InstanceRef } from "$lib/watch";
 
   // Asks before a redeploy, with what it would do now: read from the server each time the dialog opens.
   // - Redeploy stays off until that has arrived, and when it says why it can't be done.
+  // - The checks before a start fill in below it, and Redeploy doesn't wait for them.
   // - onConfirm gets the fingerprint of the compose files that were shown; null for a systemd service.
   // - onConfirm throws with the words to show when it's refused, and the dialog stays open.
   let {
@@ -31,6 +34,7 @@
   } = $props();
 
   let check = $state.raw<RedeployCheckRead | null>(null);
+  let preflight = $state.raw<Preflight | null>(null);
   let problem = $state<string | null>(null);
   let busy = $state(false);
   // Counts the openings: an answer meant for an earlier one is dropped.
@@ -43,7 +47,11 @@
   async function load() {
     const mine = ++opening;
     check = null;
+    preflight = null;
     problem = null;
+    void loadPreflight(workspaceId, serverId, instance, "redeploy").then((checks) => {
+      if (mine === opening) preflight = checks;
+    });
     let found: RedeployCheckRead | null = null;
     let failed: string | null = null;
     try {
@@ -120,9 +128,17 @@
         <p class="text-destructive">{problem}</p>
       {/if}
     </div>
+    {#if check && !check.problem && !(preflight && "refusal" in preflight)}
+      <section class="min-w-0 space-y-2 border-t pt-3">
+        <h3 class="text-sm font-medium">Before it starts</h3>
+        <PreflightChecks found={preflight} />
+      </section>
+    {/if}
     <AlertDialog.Footer>
       <AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-      <Button onclick={confirm} disabled={busy || !check || check.problem !== null}>Redeploy</Button>
+      <Button onclick={confirm} disabled={busy || !check || check.problem !== null}>
+        {confirmLabel("redeploy", preflight)}
+      </Button>
     </AlertDialog.Footer>
   </AlertDialog.Content>
 </AlertDialog.Root>

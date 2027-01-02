@@ -63,6 +63,9 @@ export type ActionRead = Schemas["ActionRead"];
 export type ActionsOff = Schemas["ActionsOff"];
 export type InstanceAction = Schemas["InstanceAction"];
 export type RedeployCheckRead = Schemas["RedeployCheckRead"];
+export type PreflightCheckRead = Schemas["PreflightCheckRead"];
+export type PreflightKind = Schemas["PreflightKind"];
+export type PreflightResult = Schemas["PreflightResult"];
 export type InstanceTestRead = Schemas["InstanceTestRead"];
 
 const listeners = new Set<(signal: ApiSignal) => void>();

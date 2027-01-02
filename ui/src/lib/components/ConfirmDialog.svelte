@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { toast } from "svelte-sonner";
   import * as AlertDialog from "$lib/components/ui/alert-dialog/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -8,7 +8,7 @@
 
   // Asks before anything that deletes or removes, and before signing out. With `requireText`, the
   // button waits until it's typed exactly. onConfirm throws with the words to show when it fails,
-  // and the dialog stays open.
+  // and the dialog stays open. `children` goes between the message and the buttons.
   let {
     open = $bindable(false),
     title,
@@ -16,6 +16,7 @@
     confirmLabel,
     requireText,
     onConfirm,
+    children,
   }: {
     open?: boolean;
     title: string;
@@ -23,6 +24,7 @@
     confirmLabel: string;
     requireText?: string;
     onConfirm: () => Promise<void>;
+    children?: Snippet;
   } = $props();
 
   let typed = $state("");
@@ -51,6 +53,7 @@
       <AlertDialog.Title>{title}</AlertDialog.Title>
       <AlertDialog.Description>{message}</AlertDialog.Description>
     </AlertDialog.Header>
+    {@render children?.()}
     {#if requireText !== undefined}
       <div class="space-y-2">
         <Label for="confirm-text">Type “{requireText}” to confirm</Label>

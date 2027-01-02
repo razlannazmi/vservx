@@ -4,6 +4,7 @@ and where a server reaches a container's port."""
 import json
 import re
 import shlex
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -270,7 +271,7 @@ def _published(ports: dict[str, Any] | None) -> dict[int, tuple[str, int]]:
     return published
 
 
-def _gpus(device_requests: list[dict[str, Any]] | None, env: dict[str, str]) -> list[str] | None:
+def gpus_given(device_requests: list[dict[str, Any]] | None, env: Mapping[str, str]) -> list[str] | None:
     ids: list[str] = []
     for request in device_requests or []:
         if request.get("Count") == -1:
@@ -331,7 +332,7 @@ def parse_inspect(stdout: str, env_values_hidden: bool = False) -> list[Containe
             network_mode=row.get("network_mode") or "",
             published=_published(row.get("ports")),
             addresses=[network["IPAddress"] for network in networks if network and network.get("IPAddress")],
-            gpus=_gpus(row.get("device_requests"), env),
+            gpus=gpus_given(row.get("device_requests"), env),
             env=env,
             id=row.get("id") or "",
             created_at=_time(row.get("created")),

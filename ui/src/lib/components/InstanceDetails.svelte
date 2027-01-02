@@ -487,9 +487,21 @@
         />
       </PanelGrid>
     {:else}
-      <p class="rounded-lg border px-4 py-3 text-sm">
-        {instanceReason(instance) ?? INSTANCE_WORDS[instance.state]}
-      </p>
+      <div class="space-y-3 rounded-lg border px-4 py-3 text-sm">
+        <p>{instanceReason(instance) ?? INSTANCE_WORDS[instance.state]}</p>
+        {#if instance.cause}
+          <div class="space-y-1">
+            {#if instance.state === "starting"}
+              <p class="text-muted-foreground">The previous run failed:</p>
+            {/if}
+            {#if instance.cause.text}
+              <p class="font-medium break-words">{instance.cause.text}</p>
+            {/if}
+            <p class="font-mono text-xs break-words text-muted-foreground">{instance.cause.line}</p>
+          </div>
+          <Button size="xs" variant="outline" onclick={() => (view = "logs")}>View logs</Button>
+        {/if}
+      </div>
     {/if}
     <!-- Outside the ready check: an instance that stops answering mid-edit keeps the dialog and what was typed. -->
     {#if editingRead}

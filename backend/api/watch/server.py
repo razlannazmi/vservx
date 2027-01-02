@@ -5,8 +5,9 @@ import asyncio
 import getpass
 import logging
 import random
+import re
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -41,6 +42,7 @@ from api.history.types import (
 )
 from api.schemas.instance_test import InstanceTestRead
 from api.schemas.watch import (
+    CauseRead,
     GpuRead,
     RemovedInstanceRead,
     ServerWatchRead,
@@ -71,6 +73,7 @@ from api.watch.docker import (
     target,
 )
 from api.watch.frameworks import (
+    Cause,
     Container,
     Framework,
     HttpResponse,
@@ -92,6 +95,7 @@ from api.watch.logs import (
     parse_docker_logs,
     parse_journal,
 )
+from api.watch.preflight import Watched
 from api.watch.shell import CantReachPort, CommandResult, PortClosed, ServerShell, Shell
 from api.watch.states import Probe, instance_state
 from api.watch.systemd import (
@@ -136,6 +140,8 @@ _NO_SYSTEMD = ("System has not been booted with systemd", "Failed to connect to 
 _ACTIVE = frozenset({"active", "reloading", "activating", "deactivating"})
 # Its container or unit isn't running, and nothing is starting it again.
 _ENDED = frozenset({InstanceState.STOPPED, InstanceState.CRASHED})
+# Its last run ended by itself.
+_FAILED = frozenset({InstanceState.CRASHED, InstanceState.RESTARTING})
 # What a confirmed wrapper script runs, while it isn't running: the name-based rule is vLLM's.
 _WRAPPED = VLLM()
 
@@ -174,6 +180,45 @@ class _Instance:
     message: str | None = None
     # What last went wrong reading it, as logged; None while it reads fine.
     problem: str | None = None
+
+
+@dataclass(frozen=True)
+class _FailedRun:
+    """The run whose end says why an instance isn't up."""
+
+    container_id: str
+    started_at: datetime
+    # It's the run before the one that started then.
+    before: bool
+
+
+def _failed_run(instance: _Instance) -> _FailedRun | None:
+    """None for an instance that's up, was stopped, or is starting for the first time, and when its output can't say
+    why it failed:
+
+    - killed for the server's memory
+    - failed before vLLM ran, so it has no start time: the newest output is an older run's
+    """
+    container = instance.container
+    before = instance.state is InstanceState.STARTING
+    if container.started_at is None or (before and container.restart_count == 0):
+        return None
+    if not before and (container.oom_killed or instance.state not in _FAILED):
+        return None
+    return _FailedRun(container.id, container.started_at, before)
+
+
+def _since_healthy(lines: Sequence[LogLine], health_path: str) -> list[str]:
+    """The text after the last time it answered that it's healthy, without request lines. It survived every error
+    before that."""
+    healthy = re.compile(rf'"GET {re.escape(health_path)} HTTP/[\d.]+" 200\b')
+    texts: list[str] = []
+    for line in lines:
+        if healthy.search(line.text):
+            texts.clear()
+        elif not line.request:
+            texts.append(line.text)
+    return texts
 
 
 def _first_line(text: str) -> str:
@@ -308,6 +353,8 @@ class ServerWatch:
         self._log_was: dict[str, tuple[bool, bool]] = {}
         self._log_messages: dict[str, str] = {}
         self._log_failing: set[str] = set()
+        # instance_key -> the failed run last read, and its cause, if its output had one.
+        self._causes: dict[str, tuple[_FailedRun, Cause | None]] = {}
         # Why system services' output can't be read, as shown.
         self._journal_message: str | None = None
         # The open connection, for live tails between rounds; None while not connected.
@@ -484,12 +531,14 @@ class ServerWatch:
         overdue = (self._last_discovery is None or utcnow() - self._last_discovery
                    >= timedelta(seconds=self._settings.discovery_interval_seconds))
         unsettled = self._looking_until is not None and utcnow() < self._looking_until
-        if self._discovery_due or overdue or unsettled:
+        looking = self._discovery_due or overdue or unsettled
+        if looking:
             await self._discover(shell)
         await self._probe_all(shell, [instance for instance in self._instances.values()
                                       if instance.container.status == "running"])
         await self._read_gpus(shell, retry=overdue)
-        await self._read_logs(shell)
+        # Together, so slow output can't use up the round's time twice.
+        await _side_by_side(self._logs_due(shell) + (self._causes_due(shell) if looking else []))
         self._record_states()
         self._read_at = utcnow()
         self._discoveries_done = self._discoveries
@@ -534,6 +583,7 @@ class ServerWatch:
                 del self._instances[key]
                 self._histories.pop(key, None)
                 self._tails.pop(key, None)
+                self._causes.pop(key, None)
         self._found_at = utcnow()
         kept = [instance.container for instance in self._instances.values() if instance.container.source not in read]
         await self._record(shell, containers + kept, frozenset(read))
@@ -588,6 +638,12 @@ class ServerWatch:
         """The instance as last found."""
         instance = self._instances.get(key)
         return self._target(instance) if instance is not None else None
+
+    def watched(self) -> dict[str, Watched]:
+        """Every instance as last found, by instance_key, for the checks before a start."""
+        return {key: Watched(each.container, each.framework, each.info.version if each.info else None,
+                             self._image_defaults.get(each.container.image_id))
+                for key, each in self._instances.items()}
 
     def _target(self, instance: _Instance) -> ActionTarget:
         container = instance.container
@@ -1091,15 +1147,15 @@ class ServerWatch:
 
     # Reading output
 
-    async def _read_logs(self, shell: ServerShell) -> None:
-        """Read the new output of each instance that's due, and store it.
+    def _logs_due(self, shell: ServerShell) -> list[Callable[[], Awaitable[None]]]:
+        """The calls that read the new output of each instance that's due, and store it.
 
         - Only with a persistent store, and once resume has said where the last run stopped.
         - Due: not read yet by this watch; running, and log_interval_seconds since the last read; or it
           left READY or its container stopped since the round before, so a crash's last lines are kept.
         """
         if self._history is None or not self._history.persistent or not self._resumed:
-            return
+            return []
         for gone in [key for key in self._log_was if key not in self._instances]:
             for kept in (self._log_read_at, self._log_levels, self._log_was, self._log_messages):
                 kept.pop(gone, None)
@@ -1115,7 +1171,7 @@ class ServerWatch:
             if last is None or (running and now - last >= interval) or stopped:
                 due.append(partial(self._read_log, shell, key, instance))
             self._log_was[key] = (running, ready)
-        await _side_by_side(due)
+        return due
 
     async def _read_log(self, shell: ServerShell, key: str, instance: _Instance) -> None:
         """One read. A read that times out fails alone: the round, and the server's state, go on."""
@@ -1174,9 +1230,7 @@ class ServerWatch:
 
     def _store_lines(self, key: str, instance: _Instance, cursor: LogCursor | None, raw: list[RawLine],
                      journal: str | None) -> None:
-        secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
-        policy = CleanPolicy(self.config.keep_request_logs, secrets, self._log_limits)
-        cleaned = clean(raw, policy, self._log_levels.get(key))
+        cleaned = clean(raw, self._policy(instance, self.config.keep_request_logs), self._log_levels.get(key))
         if cleaned.lines:
             self._log_levels[key] = cleaned.lines[-1].level
         moved = advance(cursor, raw, journal)
@@ -1194,6 +1248,49 @@ class ServerWatch:
             logger.warning("Server %s, instance %s: unable to read its output: %s", self.config.server_id,
                            split_instance_key(key)[1], reason)
 
+    def _policy(self, instance: _Instance, keep_requests: bool) -> CleanPolicy:
+        return CleanPolicy(keep_requests, (instance.spec.api_key,) if instance.spec.api_key else (), self._log_limits)
+
+    async def _newest_output(self, shell: ServerShell, container: Container, lines: int, since: datetime | None = None,
+                             until: datetime | None = None) -> list[RawLine] | None:
+        """An instance's newest lines, oldest first. None when they can't be read."""
+        if container.source is InstanceSource.DOCKER:
+            if self._docker.prefix is None:
+                return None
+            args = docker_logs_args(container.name, None, since, lines, until)
+            result = await run_docker(shell, self._docker, args, self.config.sudo_password)
+            return parse_docker_logs(result.stdout, result.stderr) if result.exit_status == 0 else None
+        if "journal" in self._hints:
+            return None
+        user = container.source is InstanceSource.SYSTEMD_USER
+        result = await shell.run(journal_command(container.name, user, None, since, lines, until))
+        return parse_journal(result.stdout)[0] if result.exit_status == 0 else None
+
+    def _causes_due(self, shell: ServerShell) -> list[Callable[[], Awaitable[None]]]:
+        """The calls that find out why an instance's run failed, for each run not read yet."""
+        due = []
+        for key, instance in self._instances.items():
+            run, kept = _failed_run(instance), self._causes.get(key)
+            if run is None:
+                self._causes.pop(key, None)
+            elif kept is None or kept[0] != run:
+                due.append(partial(self._read_cause, shell, key, instance, run))
+        return due
+
+    async def _read_cause(self, shell: ServerShell, key: str, instance: _Instance, run: _FailedRun) -> None:
+        """One read. What can't be read isn't kept, so the next discovery tries again."""
+        since, until = (None, run.started_at) if run.before else (run.started_at, None)
+        try:
+            raw = await self._newest_output(shell, instance.container, self._log_limits.tail_lines, since, until)
+        except TimeoutError:
+            return
+        if raw is None:
+            return
+        # Request lines are only read here, never shown: they tell which errors it survived.
+        lines = clean(raw, self._policy(instance, True)).lines
+        framework = instance.framework
+        self._causes[key] = (run, framework.cause(_since_healthy(lines, framework.health_path)))
+
     async def tail(self, key: str, lines: int) -> list[LogLine]:
         """The instance's newest `lines` lines of output, cleaned, oldest first: read through the open
         connection, not stored.
@@ -1208,25 +1305,11 @@ class ServerWatch:
         shell, instance = self._shell, self._instances.get(key)
         if shell is None or instance is None:
             return []
-        container = instance.container
-        raw: list[RawLine] = []
         try:
-            if container.source is InstanceSource.DOCKER:
-                if self._docker.prefix is None:
-                    return []
-                args = docker_logs_args(container.name, None, None, lines)
-                result = await run_docker(shell, self._docker, args, self.config.sudo_password)
-                if result.exit_status == 0:
-                    raw = parse_docker_logs(result.stdout, result.stderr)
-            elif "journal" not in self._hints:
-                user = container.source is InstanceSource.SYSTEMD_USER
-                result = await shell.run(journal_command(container.name, user, None, None, lines))
-                if result.exit_status == 0:
-                    raw = parse_journal(result.stdout)[0]
+            raw = await self._newest_output(shell, instance.container, lines) or []
         except (asyncssh.Error, OSError, TimeoutError):
             return []
-        secrets = (instance.spec.api_key,) if instance.spec.api_key else ()
-        policy = CleanPolicy(self.config.keep_request_logs, secrets, self._log_limits)
+        policy = self._policy(instance, self.config.keep_request_logs)
         # A journald entry of several lines counts once in -n: keep the newest `lines` lines.
         tailed = list(_numbered(clean(raw[-lines:], policy).lines, None))
         self._tails[key] = (lines, loop.time(), tailed)
@@ -1276,6 +1359,10 @@ class ServerWatch:
         history = self._histories.get(key)
         latest = history.latest if history else None
         target = self._target(instance)
+        # Kept for a run that's over, until the next discovery drops it.
+        run, cause = self._causes.get(key, (None, None))
+        if cause is not None and run != _failed_run(instance):
+            cause = None
         return WatchedInstanceRead(
             name=container.name,
             source=container.source,
@@ -1300,6 +1387,7 @@ class ServerWatch:
             container_id=container.id,
             actions=actions_for(target),
             redeploy_message=target.compose if isinstance(target.compose, str) else None,
+            cause=CauseRead(text=cause.text, line=cause.line) if cause is not None else None,
         )
 
     def view(self) -> ServerWatchRead:

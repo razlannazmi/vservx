@@ -1,7 +1,7 @@
 """Which env vars and vLLM flags hold secrets, and how their values are replaced by placeholders.
 
-These constants also generate the `docker inspect` env filter (api/watch/docker.py), so the rule
-applied on the server and the one applied on arrival can't drift apart.
+These constants also generate the filters that run on the server (docker inspect's, and those in awk), so the
+rule applied there and the one applied on arrival can't drift apart.
 """
 
 import re
@@ -24,6 +24,13 @@ _FLAG_IN_STRING = re.compile(r"(?<!\S)(--api-key|--hf-token)(=|\s+)('[^']*'|\"[^
 def is_secret_env(name: str) -> bool:
     upper = name.upper()
     return any(part in upper for part in SECRET_NAME_PARTS) or upper.endswith(SECRET_NAME_SUFFIXES)
+
+
+def awk_secret_test(variable: str) -> str:
+    """is_secret_env as a condition in awk, for a name already upper-cased in `variable`."""
+    return " || ".join(
+        [f'index({variable}, "{part}") > 0' for part in SECRET_NAME_PARTS]
+        + [f'substr({variable}, length({variable}) - {len(s) - 1}) == "{s}"' for s in SECRET_NAME_SUFFIXES])
 
 
 def placeholder(name: str) -> str:

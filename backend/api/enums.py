@@ -150,6 +150,23 @@ class InstanceAction(StrEnum):
     REDEPLOY = "redeploy"
 
 
+class PreflightKind(StrEnum):
+    """What is checked before an instance starts."""
+
+    PORT = "port"
+    GPU_MEMORY = "gpu_memory"
+    MODEL = "model"
+
+
+class PreflightResult(StrEnum):
+    """What a check before a start found."""
+
+    PASSED = "passed"
+    WARNING = "warning"
+    # vservx can't tell, and the check's text says why.
+    NOT_CHECKED = "not_checked"
+
+
 class ActionResult(StrEnum):
     """How an action ended, or that it's still running."""
 
